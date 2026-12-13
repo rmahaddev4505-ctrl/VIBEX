@@ -1,0 +1,224 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+@theme {
+  --font-display: "Chakra Petch", sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --vb-bg: #050507;
+  --vb-surface: #0b0c12;
+  --vb-elevated: #11131d;
+  --vb-border: #231722;
+  --vb-border-subtle: #1b2030;
+  --vb-red: #ff1744;
+  --vb-red-deep: #b71c1c;
+  --vb-blue: #2979ff;
+  --vb-blue-soft: #60a5fa;
+  --vb-text: #f2f4f8;
+  --vb-muted: #98a0b0;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: var(--vb-bg);
+    color: var(--vb-text);
+    font-family: var(--font-sans);
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Minimal crimson & electric-blue neon accents strictly for primary focal controls */
+.vibex-glow-red {
+  box-shadow: 0 0 14px rgba(255, 23, 68, 0.24), inset 0 0 0 1px rgba(255, 23, 68, 0.42);
+}
+
+.vibex-glow-red-focus:focus-within {
+  border-color: rgba(41, 121, 255, 0.72);
+  box-shadow: 0 0 18px rgba(41, 121, 255, 0.18), 0 0 10px rgba(255, 23, 68, 0.14);
+}
+
+.vibex-glow-blue {
+  box-shadow: 0 0 14px rgba(41, 121, 255, 0.24), inset 0 0 0 1px rgba(41, 121, 255, 0.45);
+}
+
+.vibex-gemini-title {
+  background: linear-gradient(95deg, #ff1744 0%, #ff5277 38%, #60a5fa 74%, #2979ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Prose / Markdown & KaTeX formatting inside Vibex responses */
+.vibex-markdown {
+  line-height: 1.65;
+  font-size: 0.9375rem;
+  color: #edf0f7;
+}
+
+.vibex-markdown p {
+  margin-top: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.vibex-markdown p:first-child {
+  margin-top: 0;
+}
+
+.vibex-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.vibex-markdown h1,
+.vibex-markdown h2,
+.vibex-markdown h3,
+.vibex-markdown h4 {
+  font-family: var(--font-display);
+  color: #ffffff;
+  font-weight: 600;
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+  letter-spacing: 0.01em;
+}
+
+.vibex-markdown h2 {
+  font-size: 1.125rem;
+}
+
+.vibex-markdown h3 {
+  font-size: 1rem;
+}
+
+.vibex-markdown ul,
+.vibex-markdown ol {
+  padding-left: 1.35rem;
+  margin-top: 0.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.vibex-markdown ul {
+  list-style-type: disc;
+}
+
+.vibex-markdown ol {
+  list-style-type: decimal;
+}
+
+.vibex-markdown li {
+  margin-bottom: 0.25rem;
+}
+
+.vibex-markdown code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  background-color: #161620;
+  color: #ffd1da;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.25rem;
+  border: 1px solid #281b20;
+}
+
+.vibex-markdown pre {
+  background-color: #08080c;
+  border: 1px solid #26181d;
+  border-radius: 0.5rem;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+}
+
+.vibex-markdown pre code {
+  background-color: transparent;
+  border: none;
+  padding: 0;
+  color: #e6ebf5;
+  font-size: 0.8125rem;
+}
+
+.vibex-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.vibex-markdown th,
+.vibex-markdown td {
+  border: 1px solid #241920;
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+
+.vibex-markdown th {
+  background-color: #12121a;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.vibex-markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.5rem 0;
+  margin: 0.5rem 0;
+}
+
+.vibex-markdown .katex {
+  color: #f8fafc;
+}
+
+/* Refined dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #07070a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b1820;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #ff1744;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

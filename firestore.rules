@@ -1,0 +1,461 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Reusable hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'r.mahaddev4505@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPassCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 32 && code.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function isPassOwner(passCode) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/accessPasses/$(passCode)) &&
+        (
+          get(/databases/$(database)/documents/accessPasses/$(passCode)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+    }
+
+    // Pillar 2: Standalone Validation Blueprints matching firebase-blueprint.json verbatim
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'preferredEngine',
+          'preferredStyle',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'preferredEngine',
+          'preferredStyle',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.preferredEngine in ['gemini-4-hydrogen', 'local-offline'] &&
+        data.preferredStyle in ['casual', 'hyper-focus'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSessionDoc(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'messageCount',
+          'messages',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'messageCount',
+          'messages',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == sessionId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 500 &&
+        data.messages is list && data.messages.size() <= 80 &&
+        (
+          data.messages.size() == 0 ||
+          (
+            data.messages[0] is map &&
+            data.messages[0].keys().hasAll(['id', 'role', 'content', 'timestamp']) &&
+            data.messages[0].keys().hasOnly(['id', 'role', 'content', 'timestamp', 'engineUsed', 'modelLabel']) &&
+            data.messages[0].id is string && data.messages[0].id.size() <= 128 &&
+            data.messages[0].role in ['user', 'assistant'] &&
+            data.messages[0].content is string && data.messages[0].content.size() <= 12000 &&
+            data.messages[0].timestamp is int
+          )
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRagDoc(data, userId, docId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'category',
+          'content',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'category',
+          'content',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == docId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 16000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessPass(data, passCode) {
+      return data.keys().hasAll([
+          'code',
+          'ownerId',
+          'label',
+          'maxDevices',
+          'activeDevices',
+          'status',
+          'lastDeviceId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code',
+          'ownerId',
+          'label',
+          'maxDevices',
+          'activeDevices',
+          'status',
+          'lastDeviceId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidPassCode(data.code) &&
+        data.code == passCode &&
+        isValidId(data.ownerId) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+        data.maxDevices is int && data.maxDevices >= 1 && data.maxDevices <= 100 &&
+        data.activeDevices is int && data.activeDevices >= 0 && data.activeDevices <= data.maxDevices &&
+        data.status in ['active', 'paused'] &&
+        data.lastDeviceId is string && data.lastDeviceId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneDevice(data, passCode, deviceId) {
+      return data.keys().hasAll([
+          'deviceId',
+          'passCode',
+          'userId',
+          'deviceLabel',
+          'platform',
+          'installedAsPwa',
+          'offlineReady',
+          'slotNumber',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'deviceId',
+          'passCode',
+          'userId',
+          'deviceLabel',
+          'platform',
+          'installedAsPwa',
+          'offlineReady',
+          'slotNumber',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.deviceId) &&
+        data.deviceId.size() >= 6 &&
+        data.deviceId == deviceId &&
+        isValidPassCode(data.passCode) &&
+        data.passCode == passCode &&
+        isValidId(data.userId) &&
+        data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 80 &&
+        data.platform in ['android', 'ios', 'desktop'] &&
+        data.installedAsPwa is bool &&
+        data.offlineReady is bool &&
+        data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Collection 1: Private user profile & preferences (strict PII isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Update profile metadata & preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'email',
+            'photoURL',
+            'preferredEngine',
+            'preferredStyle',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      // Collection 2: Synced Chat Sessions under owner user
+      match /sessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+        allow list: if isValidId(userId) &&
+          isOwner(userId) &&
+          resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sessionId) &&
+          isValidSessionDoc(incoming(), userId, sessionId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sessionId) &&
+          isValidSessionDoc(incoming(), userId, sessionId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Sync updated messages/title
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'messageCount',
+              'messages',
+              'updatedAt'
+            ])
+          ) &&
+          parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sessionId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      // Collection 3: Synced Offline Knowledge Base Notes under owner user
+      match /ragDocs/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if isValidId(userId) &&
+          isOwner(userId) &&
+          resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isValidRagDoc(incoming(), userId, docId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isValidRagDoc(incoming(), userId, docId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Edit offline study note content/metadata
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'category',
+              'content',
+              'updatedAt'
+            ])
+          ) &&
+          parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // Collection 4: 100-Phone Access Passes (shareable up to 100 phones)
+    match /accessPasses/{passCode} {
+      // Single-document lookup requires knowing the exact passCode (no PII stored here)
+      allow get: if isSignedIn() && isValidPassCode(passCode);
+      // Only the pass owner can list their own passes
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidPassCode(passCode) &&
+        isValidAccessPass(incoming(), passCode) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().activeDevices == 0 &&
+        incoming().lastDeviceId == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidPassCode(passCode) &&
+        isValidAccessPass(incoming(), passCode) &&
+        incoming().code == existing().code &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1 (Owner / Admin): Update pass label, seat limit (<=100), status, or decrement count on revoke
+          (
+            (existing().ownerId == request.auth.uid || isAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'label',
+              'maxDevices',
+              'activeDevices',
+              'status',
+              'lastDeviceId',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2 (Enrolling Phone): Bi-directional atomic +1 slot claim paired with a brand-new device doc
+          (
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['activeDevices', 'lastDeviceId', 'updatedAt']) &&
+            isValidId(incoming().lastDeviceId) &&
+            incoming().activeDevices == existing().activeDevices + 1 &&
+            incoming().activeDevices <= existing().maxDevices &&
+            !exists(/databases/$(database)/documents/accessPasses/$(passCode)/devices/$(incoming().lastDeviceId)) &&
+            existsAfter(/databases/$(database)/documents/accessPasses/$(passCode)/devices/$(incoming().lastDeviceId))
+          )
+        );
+
+      allow delete: if isVerifiedUser() &&
+        isValidPassCode(passCode) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Collection 5: Enrolled Phone Slots (1..100) under a PhoneAccessPass
+      match /devices/{deviceId} {
+        allow get: if isVerifiedUser() &&
+          isValidPassCode(passCode) &&
+          isValidId(deviceId) &&
+          (resource.data.userId == request.auth.uid || isPassOwner(passCode));
+
+        allow list: if isVerifiedUser() &&
+          isValidPassCode(passCode) &&
+          (resource.data.userId == request.auth.uid || isPassOwner(passCode));
+
+        allow create: if isVerifiedUser() &&
+          isValidPassCode(passCode) &&
+          isValidId(deviceId) &&
+          isValidPhoneDevice(incoming(), passCode, deviceId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/accessPasses/$(passCode)) &&
+          get(/databases/$(database)/documents/accessPasses/$(passCode)).data.status == 'active' &&
+          incoming().slotNumber == get(/databases/$(database)/documents/accessPasses/$(passCode)).data.activeDevices + 1 &&
+          incoming().slotNumber <= get(/databases/$(database)/documents/accessPasses/$(passCode)).data.maxDevices &&
+          getAfter(/databases/$(database)/documents/accessPasses/$(passCode)).data.activeDevices ==
+            get(/databases/$(database)/documents/accessPasses/$(passCode)).data.activeDevices + 1 &&
+          getAfter(/databases/$(database)/documents/accessPasses/$(passCode)).data.lastDeviceId == deviceId;
+
+        allow update: if isVerifiedUser() &&
+          isValidPassCode(passCode) &&
+          isValidId(deviceId) &&
+          isValidPhoneDevice(incoming(), passCode, deviceId) &&
+          incoming().deviceId == existing().deviceId &&
+          incoming().passCode == existing().passCode &&
+          incoming().userId == existing().userId &&
+          incoming().slotNumber == existing().slotNumber &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Update device install / offline status or label by owning user or pass owner/admin
+            (existing().userId == request.auth.uid || isPassOwner(passCode)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'deviceLabel',
+              'installedAsPwa',
+              'offlineReady',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser() &&
+          isValidPassCode(passCode) &&
+          isValidId(deviceId) &&
+          (existing().userId == request.auth.uid || isPassOwner(passCode));
+      }
+    }
+  }
+}

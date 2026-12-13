@@ -1,0 +1,340 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Vibex user profile and sync preferences isolated strictly to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "User display name from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "User email address (PII restricted to owner)."
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Optional Google profile avatar URL."
+        },
+        "preferredEngine": {
+          "type": "string",
+          "enum": ["gemini-4-hydrogen", "local-offline"],
+          "description": "Default AI engine mode preference."
+        },
+        "preferredStyle": {
+          "type": "string",
+          "enum": ["casual", "hyper-focus"],
+          "description": "Default conversation style preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "photoURL",
+        "preferredEngine",
+        "preferredStyle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatSessionDoc": {
+      "title": "ChatSessionDoc",
+      "description": "Cloud-synced Vibex chat session stored under the owner user subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique session identifier matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Session display title."
+        },
+        "messageCount": {
+          "type": "number",
+          "description": "Total number of messages stored in this session."
+        },
+        "messages": {
+          "type": "array",
+          "description": "Bounded array (max 80 entries) of native chat message maps."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the session was first synced."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sync."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "messageCount",
+        "messages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RagDocumentDoc": {
+      "title": "RagDocumentDoc",
+      "description": "User-owned custom offline knowledge note synced across phone and desktop.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique RAG note identifier matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Knowledge note title."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Topic category for offline BM25 retrieval."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16000,
+          "description": "Plaintext content of the offline study or reference note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when note was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "category",
+        "content",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PhoneAccessPass": {
+      "title": "PhoneAccessPass",
+      "description": "Shareable mobile access pass allowing up to 100 phones to enroll, install Vibex offline, and sync.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Pass code matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the pass owner."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Human-readable name for the phone group."
+        },
+        "maxDevices": {
+          "type": "number",
+          "description": "Maximum allowed phones for this access pass (1 to 100)."
+        },
+        "activeDevices": {
+          "type": "number",
+          "description": "Current number of enrolled phone slots (0 to maxDevices)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "paused"],
+          "description": "Whether new phones can currently claim a slot on this pass."
+        },
+        "lastDeviceId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Most recently enrolled device ID used for bi-directional atomic batch verification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the pass was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the pass was last updated."
+        }
+      },
+      "required": [
+        "code",
+        "ownerId",
+        "label",
+        "maxDevices",
+        "activeDevices",
+        "status",
+        "lastDeviceId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PhoneDeviceSlot": {
+      "title": "PhoneDeviceSlot",
+      "description": "Individual registered phone device occupying one slot (1..100) under a PhoneAccessPass.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique local phone identifier matching the document ID."
+        },
+        "passCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent PhoneAccessPass code."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID that enrolled this phone."
+        },
+        "deviceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Non-PII hardware/browser label (e.g., Android Chrome, iPhone Safari)."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["android", "ios", "desktop"],
+          "description": "Device platform family."
+        },
+        "installedAsPwa": {
+          "type": "boolean",
+          "description": "Whether Vibex is installed as a standalone home-screen app on this phone."
+        },
+        "offlineReady": {
+          "type": "boolean",
+          "description": "Whether offline Service Worker or local AI weights are cached on this phone."
+        },
+        "slotNumber": {
+          "type": "number",
+          "description": "Assigned phone seat number (1 to 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this phone claimed its slot."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest install/offline status sync."
+        }
+      },
+      "required": [
+        "deviceId",
+        "passCode",
+        "userId",
+        "deviceLabel",
+        "platform",
+        "installedAsPwa",
+        "offlineReady",
+        "slotNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and engine preferences accessible strictly by the authenticated owner."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSessionDoc" },
+      "description": "Cloud-synced chat sessions belonging to a verified user."
+    },
+    "/users/{userId}/ragDocs/{docId}": {
+      "schema": { "$ref": "#/entities/RagDocumentDoc" },
+      "description": "Custom offline RAG knowledge documents belonging to a verified user."
+    },
+    "/accessPasses/{passCode}": {
+      "schema": { "$ref": "#/entities/PhoneAccessPass" },
+      "description": "100-phone shareable access passes with atomic slot counting."
+    },
+    "/accessPasses/{passCode}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/PhoneDeviceSlot" },
+      "description": "Enrolled phones occupying slots 1..100 under a PhoneAccessPass."
+    }
+  }
+}

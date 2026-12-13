@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Vibex — Quantum AI &amp; Encrypted Android Agent</title>
+    <meta
+      name="description"
+      content="High-security quantum computing AI workspace powered by Gemini 4 Hydrogen, local 8 GB RAM offline quantum engine, AES-256-GCM encrypted vault, and Android APK project studio. Created by Mahaddev."
+    />
+    <meta property="og:title" content="Vibex — Quantum AI &amp; Encrypted Android Agent" />
+    <meta
+      property="og:description"
+      content="Solve complex and quantum computing problems in seconds with AES-256 encryption and export a ready-to-compile Android APK project for 8 GB RAM phones."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#050507" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Vibex" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        function isBenignExternalError(message, filename, stack) {
+          var text = String(message || '') + ' ' + String(filename || '') + ' ' + String(stack || '');
+          return (
+            text.indexOf('chrome-extension://') !== -1 ||
+            text.indexOf('moz-extension://') !== -1 ||
+            text.indexOf('safari-extension://') !== -1 ||
+            text.indexOf('Failed to connect to MetaMask') !== -1 ||
+            (text.indexOf('WebSocket closed without opened') !== -1 &&
+              text.indexOf('@vite/client') !== -1)
+          );
+        }
+        window.addEventListener(
+          'error',
+          function (event) {
+            var err = event.error;
+            if (isBenignExternalError(event.message || (err && err.message), event.filename, err && err.stack)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+        window.addEventListener(
+          'unhandledrejection',
+          function (event) {
+            var reason = event.reason;
+            var msg = reason && typeof reason === 'object' ? reason.message : reason;
+            var stack = reason && typeof reason === 'object' ? reason.stack : '';
+            if (isBenignExternalError(msg, '', stack)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
+  </head>
+  <body class="bg-[#050507] text-[#F2F4F8] antialiased selection:bg-[#FF1744]/30 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
