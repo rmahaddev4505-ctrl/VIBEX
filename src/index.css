@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 @import "katex/dist/katex.min.css";
 
 @theme {
@@ -7,19 +8,74 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+/* Bright Mode fallback defaults (Dark Green palette) */
 :root {
+  color-scheme: light;
+  --vb-bg: #f3f9f5;
+  --vb-surface: #ffffff;
+  --vb-elevated: #e6f3ec;
+  --vb-input: #ffffff;
+  --vb-border: #c6dfd1;
+  --vb-border-subtle: #dcece3;
+  --vb-text: #0c2117;
+  --vb-muted: #486858;
+  --vb-accent: #059669;
+  --vb-accent-hover: #047857;
+  --vb-accent-fg: #ffffff;
+  --vb-accent-soft: #d8f3e5;
+  --vb-accent-text: #047857;
+  --vb-accent2: #0d9488;
+  --vb-accent2-soft: #d5f1ee;
+  --vb-accent2-text: #0f766e;
+  --vb-user-bg: #e1f4ea;
+  --vb-user-border: #9fd8bc;
+  --vb-assistant-bg: #ffffff;
+  --vb-code-bg: #edf6f1;
+  --vb-code-inline-bg: #dff0e7;
+  --vb-code-inline-text: #065f46;
+  --vb-danger: #dc2626;
+  --vb-danger-soft: #fee2e2;
+  --vb-danger-text: #b91c1c;
+  --vb-title-from: #047857;
+  --vb-title-to: #0d9488;
+  --vb-scroll-track: #ebf5ef;
+  --vb-scroll-thumb: #a9ccb9;
+  --vb-chat-font-size: 15px;
+  --vb-radius: 1rem;
+}
+
+/* Dark Mode defaults (Dark Green palette) */
+html.dark {
   color-scheme: dark;
-  --vb-bg: #050507;
-  --vb-surface: #0b0c12;
-  --vb-elevated: #11131d;
-  --vb-border: #231722;
-  --vb-border-subtle: #1b2030;
-  --vb-red: #ff1744;
-  --vb-red-deep: #b71c1c;
-  --vb-blue: #2979ff;
-  --vb-blue-soft: #60a5fa;
-  --vb-text: #f2f4f8;
-  --vb-muted: #98a0b0;
+  --vb-bg: #040b08;
+  --vb-surface: #07140e;
+  --vb-elevated: #0d2017;
+  --vb-input: #091811;
+  --vb-border: #193b2b;
+  --vb-border-subtle: #11291e;
+  --vb-text: #ecf7f1;
+  --vb-muted: #8eb29f;
+  --vb-accent: #10b981;
+  --vb-accent-hover: #34d399;
+  --vb-accent-fg: #031a10;
+  --vb-accent-soft: #0b291c;
+  --vb-accent-text: #34d399;
+  --vb-accent2: #2dd4bf;
+  --vb-accent2-soft: #0a2524;
+  --vb-accent2-text: #5eead4;
+  --vb-user-bg: #0c2419;
+  --vb-user-border: #1d563c;
+  --vb-assistant-bg: #07140e;
+  --vb-code-bg: #040d09;
+  --vb-code-inline-bg: #10281d;
+  --vb-code-inline-text: #6ee7b7;
+  --vb-danger: #f43f5e;
+  --vb-danger-soft: #280c14;
+  --vb-danger-text: #fda4af;
+  --vb-title-from: #34d399;
+  --vb-title-to: #14b8a6;
+  --vb-scroll-track: #050d09;
+  --vb-scroll-thumb: #1b3f2e;
 }
 
 @layer base {
@@ -56,37 +112,27 @@
   }
 }
 
-/* Minimal crimson & electric-blue neon accents strictly for primary focal controls */
-.vibex-glow-red {
-  box-shadow: 0 0 14px rgba(255, 23, 68, 0.24), inset 0 0 0 1px rgba(255, 23, 68, 0.42);
-}
-
-.vibex-glow-red-focus:focus-within {
-  border-color: rgba(41, 121, 255, 0.72);
-  box-shadow: 0 0 18px rgba(41, 121, 255, 0.18), 0 0 10px rgba(255, 23, 68, 0.14);
-}
-
-.vibex-glow-blue {
-  box-shadow: 0 0 14px rgba(41, 121, 255, 0.24), inset 0 0 0 1px rgba(41, 121, 255, 0.45);
-}
-
 .vibex-gemini-title {
-  background: linear-gradient(95deg, #ff1744 0%, #ff5277 38%, #60a5fa 74%, #2979ff 100%);
+  background: linear-gradient(95deg, var(--vb-title-from) 0%, var(--vb-title-to) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
+.vibex-card-radius {
+  border-radius: var(--vb-radius);
+}
+
 /* Prose / Markdown & KaTeX formatting inside Vibex responses */
 .vibex-markdown {
-  line-height: 1.65;
-  font-size: 0.9375rem;
-  color: #edf0f7;
+  line-height: 1.62;
+  font-size: var(--vb-chat-font-size);
+  color: var(--vb-text);
 }
 
 .vibex-markdown p {
-  margin-top: 0.5rem;
-  margin-bottom: 0.65rem;
+  margin-top: 0.45rem;
+  margin-bottom: 0.6rem;
 }
 
 .vibex-markdown p:first-child {
@@ -102,26 +148,26 @@
 .vibex-markdown h3,
 .vibex-markdown h4 {
   font-family: var(--font-display);
-  color: #ffffff;
+  color: var(--vb-text);
   font-weight: 600;
-  margin-top: 1.1rem;
-  margin-bottom: 0.45rem;
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
   letter-spacing: 0.01em;
 }
 
 .vibex-markdown h2 {
-  font-size: 1.125rem;
+  font-size: 1.1rem;
 }
 
 .vibex-markdown h3 {
-  font-size: 1rem;
+  font-size: 0.98rem;
 }
 
 .vibex-markdown ul,
 .vibex-markdown ol {
-  padding-left: 1.35rem;
-  margin-top: 0.4rem;
-  margin-bottom: 0.65rem;
+  padding-left: 1.3rem;
+  margin-top: 0.35rem;
+  margin-bottom: 0.6rem;
 }
 
 .vibex-markdown ul {
@@ -133,85 +179,85 @@
 }
 
 .vibex-markdown li {
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.2rem;
 }
 
 .vibex-markdown code {
   font-family: var(--font-mono);
   font-size: 0.84em;
-  background-color: #161620;
-  color: #ffd1da;
-  padding: 0.12rem 0.35rem;
+  background-color: var(--vb-code-inline-bg);
+  color: var(--vb-code-inline-text);
+  padding: 0.1rem 0.35rem;
   border-radius: 0.25rem;
-  border: 1px solid #281b20;
+  border: 1px solid var(--vb-border-subtle);
 }
 
 .vibex-markdown pre {
-  background-color: #08080c;
-  border: 1px solid #26181d;
-  border-radius: 0.5rem;
-  padding: 0.85rem 1rem;
+  background-color: var(--vb-code-bg);
+  border: 1px solid var(--vb-border);
+  border-radius: 0.6rem;
+  padding: 0.8rem 1rem;
   overflow-x: auto;
-  margin: 0.75rem 0;
+  margin: 0.7rem 0;
 }
 
 .vibex-markdown pre code {
   background-color: transparent;
   border: none;
   padding: 0;
-  color: #e6ebf5;
+  color: var(--vb-text);
   font-size: 0.8125rem;
 }
 
 .vibex-markdown table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.75rem 0;
+  margin: 0.7rem 0;
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
 }
 
 .vibex-markdown th,
 .vibex-markdown td {
-  border: 1px solid #241920;
+  border: 1px solid var(--vb-border);
   padding: 0.45rem 0.65rem;
   text-align: left;
 }
 
 .vibex-markdown th {
-  background-color: #12121a;
-  color: #ffffff;
+  background-color: var(--vb-elevated);
+  color: var(--vb-text);
   font-weight: 600;
 }
 
 .vibex-markdown .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 0.5rem 0;
-  margin: 0.5rem 0;
+  padding: 0.45rem 0;
+  margin: 0.45rem 0;
 }
 
 .vibex-markdown .katex {
-  color: #f8fafc;
+  color: var(--vb-text);
 }
 
-/* Refined dark scrollbar */
+/* Theme-aware scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #07070a;
+  background: var(--vb-scroll-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2b1820;
+  background: var(--vb-scroll-thumb);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #ff1744;
+  background: var(--vb-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {

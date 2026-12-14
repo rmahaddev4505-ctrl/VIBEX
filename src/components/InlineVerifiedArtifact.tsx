@@ -25,15 +25,17 @@ const QuantumArtifactCard: React.FC<{
   return (
     <div
       data-testid="verified-quantum-artifact"
-      className="my-3 rounded-lg border border-[#182942] bg-[#070b14] p-3.5"
+      className="my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Atom className="h-4 w-4 text-[#ff1744]" />
-          <span className="font-display text-xs font-semibold text-white">{artifact.title}</span>
-          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#60a5fa]">
+          <Atom className="h-4 w-4 text-[var(--vb-accent-text)]" />
+          <span className="font-display text-xs font-semibold text-[var(--vb-text)]">
+            {artifact.title}
+          </span>
+          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--vb-accent2-text)]">
             <CheckCircle2 className="h-3 w-3" />
-            <span>Verified Locally</span>
+            <span>Verified</span>
           </span>
         </div>
 
@@ -41,16 +43,16 @@ const QuantumArtifactCard: React.FC<{
           <button
             type="button"
             onClick={() => onOpenCircuitInLab(numQubits, gates)}
-            className="inline-flex items-center gap-1 rounded border border-[#ff1744]/50 bg-[#1a090e] px-2 py-1 text-[11px] font-medium text-[#ff6b81] transition-colors hover:bg-[#ff1744] hover:text-[#050507]"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)]"
           >
-            <span>Open in Quantum Lab</span>
+            <span>Open in Lab</span>
             <ArrowUpRight className="h-3 w-3" />
           </button>
         )}
       </div>
 
       {/* Compact SVG Wire Diagram */}
-      <div className="mt-2.5 overflow-x-auto rounded border border-[#162238] bg-[#050507] p-2">
+      <div className="mt-2.5 overflow-x-auto rounded-lg border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] p-2">
         <svg
           width={svgWidth}
           height={svgHeight}
@@ -63,10 +65,23 @@ const QuantumArtifactCard: React.FC<{
             const y = 24 + q * 40;
             return (
               <g key={q}>
-                <text x={8} y={y + 4} fill="#8d96a8" fontSize="11" fontFamily="JetBrains Mono, monospace">
+                <text
+                  x={8}
+                  y={y + 4}
+                  fill="var(--vb-muted)"
+                  fontSize="11"
+                  fontFamily="JetBrains Mono, monospace"
+                >
                   |q{q}⟩
                 </text>
-                <line x1={46} y1={y} x2={svgWidth - 12} y2={y} stroke="#282028" strokeWidth="1.4" />
+                <line
+                  x1={46}
+                  y1={y}
+                  x2={svgWidth - 12}
+                  y2={y}
+                  stroke="var(--vb-border)"
+                  strokeWidth="1.4"
+                />
               </g>
             );
           })}
@@ -77,28 +92,52 @@ const QuantumArtifactCard: React.FC<{
             if (op.gate === 'CNOT' && op.control !== undefined) {
               return (
                 <g key={op.id}>
-                  <line x1={x} y1={yC} x2={x} y2={yT} stroke="#ff1744" strokeWidth="1.8" />
-                  <circle cx={x} cy={yC} r="4.5" fill="#ff1744" />
-                  <circle cx={x} cy={yT} r="10" fill="#0b0b10" stroke="#ff1744" strokeWidth="1.8" />
-                  <line x1={x - 5} y1={yT} x2={x + 5} y2={yT} stroke="#ff1744" strokeWidth="1.5" />
-                  <line x1={x} y1={yT - 5} x2={x} y2={yT + 5} stroke="#ff1744" strokeWidth="1.5" />
+                  <line x1={x} y1={yC} x2={x} y2={yT} stroke="var(--vb-accent)" strokeWidth="1.8" />
+                  <circle cx={x} cy={yC} r="4.5" fill="var(--vb-accent)" />
+                  <circle
+                    cx={x}
+                    cy={yT}
+                    r="10"
+                    fill="var(--vb-surface)"
+                    stroke="var(--vb-accent)"
+                    strokeWidth="1.8"
+                  />
+                  <line x1={x - 5} y1={yT} x2={x + 5} y2={yT} stroke="var(--vb-accent)" strokeWidth="1.5" />
+                  <line x1={x} y1={yT - 5} x2={x} y2={yT + 5} stroke="var(--vb-accent)" strokeWidth="1.5" />
                 </g>
               );
             }
             if ((op.gate === 'CZ' || op.gate === 'SWAP') && op.control !== undefined) {
               return (
                 <g key={op.id}>
-                  <line x1={x} y1={yC} x2={x} y2={yT} stroke="#2979ff" strokeWidth="1.8" />
-                  <circle cx={x} cy={yC} r="4.5" fill="#2979ff" />
-                  <circle cx={x} cy={yT} r="4.5" fill="#2979ff" />
+                  <line x1={x} y1={yC} x2={x} y2={yT} stroke="var(--vb-accent2)" strokeWidth="1.8" />
+                  <circle cx={x} cy={yC} r="4.5" fill="var(--vb-accent2)" />
+                  <circle cx={x} cy={yT} r="4.5" fill="var(--vb-accent2)" />
                 </g>
               );
             }
             const label = op.gate === 'RX_PI2' ? 'RX' : op.gate === 'RY_PI2' ? 'RY' : op.gate;
             return (
               <g key={op.id}>
-                <rect x={x - 14} y={yT - 12} width={28} height={24} rx={5} fill="#180a0f" stroke="#ff1744" strokeWidth="1.4" />
-                <text x={x} y={yT + 4} textAnchor="middle" fill="#fff" fontSize="10" fontWeight="600" fontFamily="JetBrains Mono, monospace">
+                <rect
+                  x={x - 14}
+                  y={yT - 12}
+                  width={28}
+                  height={24}
+                  rx={5}
+                  fill="var(--vb-accent-soft)"
+                  stroke="var(--vb-accent)"
+                  strokeWidth="1.4"
+                />
+                <text
+                  x={x}
+                  y={yT + 4}
+                  textAnchor="middle"
+                  fill="var(--vb-text)"
+                  fontSize="10"
+                  fontWeight="600"
+                  fontFamily="JetBrains Mono, monospace"
+                >
                   {label}
                 </text>
               </g>
@@ -111,27 +150,35 @@ const QuantumArtifactCard: React.FC<{
       <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           {topStates.map((st) => (
-            <div key={st.basis} className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
-              <span className="w-12 text-white">|{st.basis}⟩</span>
-              <div className="h-2 flex-1 overflow-hidden rounded bg-[#14191b]">
+            <div key={st.basis} className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+              <span className="w-12 text-[var(--vb-text)]">|{st.basis}⟩</span>
+              <div className="h-2 flex-1 overflow-hidden rounded bg-[var(--vb-elevated)]">
                 <div
-                  className="h-full rounded bg-gradient-to-r from-[#b71c1c] to-[#ff1744]"
+                  className="h-full rounded bg-[var(--vb-accent)]"
                   style={{ width: `${Math.max(st.probability * 100, 2)}%` }}
                 />
               </div>
-              <span className="w-12 text-right text-[#60a5fa]">{(st.probability * 100).toFixed(1)}%</span>
+              <span className="w-12 text-right text-[var(--vb-accent-text)]">
+                {(st.probability * 100).toFixed(1)}%
+              </span>
             </div>
           ))}
         </div>
 
-        <div className="flex flex-col justify-between gap-1 border-t border-[#142238] pt-2 text-[11px] font-mono sm:border-t-0 sm:border-l sm:pt-0 sm:pl-3">
-          <div className="text-[#98a0b0]">
-            Entropy S(ρ₀): <span className="tabular-nums text-[#60a5fa]">{simulation.entanglementEntropy.toFixed(4)} bit</span>
+        <div className="flex flex-col justify-between gap-1 border-t border-[var(--vb-border-subtle)] pt-2 font-mono text-[11px] sm:border-t-0 sm:border-l sm:pt-0 sm:pl-3">
+          <div className="text-[var(--vb-muted)]">
+            Entropy S(ρ₀):{' '}
+            <span className="tabular-nums text-[var(--vb-accent-text)]">
+              {simulation.entanglementEntropy.toFixed(4)} bit
+            </span>
           </div>
-          <div className="text-[#98a0b0]">
-            Norm Σ|αᵢ|²: <span className="tabular-nums text-[#60a5fa]">{simulation.normalizationSum.toFixed(6)}</span>
+          <div className="text-[var(--vb-muted)]">
+            Norm Σ|αᵢ|²:{' '}
+            <span className="tabular-nums text-[var(--vb-accent-text)]">
+              {simulation.normalizationSum.toFixed(6)}
+            </span>
           </div>
-          <div className="truncate text-white" title={simulation.diracNotation}>
+          <div className="truncate text-[var(--vb-text)]" title={simulation.diracNotation}>
             |ψ⟩ = {simulation.diracNotation}
           </div>
         </div>
@@ -143,13 +190,14 @@ const QuantumArtifactCard: React.FC<{
 const MatrixArtifactCard: React.FC<{ artifact: MatrixArtifact }> = ({ artifact }) => {
   const renderMatrixTable = (m: number[][], label: string) => (
     <div>
-      <div className="mb-1 font-mono text-[10px] text-[#8d96a8]">{label}</div>
-      <div className="inline-grid gap-1 rounded border border-[#1d2229] bg-[#050507] p-2 font-mono text-xs tabular-nums text-white"
+      <div className="mb-1 font-mono text-[10px] text-[var(--vb-muted)]">{label}</div>
+      <div
+        className="inline-grid gap-1 rounded-lg border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] p-2 font-mono text-xs tabular-nums text-[var(--vb-text)]"
         style={{ gridTemplateColumns: `repeat(${m[0]?.length || 1}, minmax(2.5rem, auto))` }}
       >
         {m.flatMap((row, r) =>
           row.map((val, c) => (
-            <span key={`${r}-${c}`} className="text-right px-1">
+            <span key={`${r}-${c}`} className="px-1 text-right">
               {Number.isInteger(val) ? val : val.toFixed(3)}
             </span>
           ))
@@ -161,16 +209,18 @@ const MatrixArtifactCard: React.FC<{ artifact: MatrixArtifact }> = ({ artifact }
   return (
     <div
       data-testid="verified-matrix-artifact"
-      className="my-3 rounded-lg border border-[#182942] bg-[#070b14] p-3.5"
+      className="my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Grid3x3 className="h-4 w-4 text-[#ff1744]" />
-          <span className="font-display text-xs font-semibold text-white">{artifact.title}</span>
+          <Grid3x3 className="h-4 w-4 text-[var(--vb-accent-text)]" />
+          <span className="font-display text-xs font-semibold text-[var(--vb-text)]">
+            {artifact.title}
+          </span>
         </div>
-        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#60a5fa]">
+        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--vb-accent2-text)]">
           <CheckCircle2 className="h-3 w-3" />
-          <span>Exact Linear Algebra</span>
+          <span>Verified</span>
         </span>
       </div>
 
@@ -180,18 +230,15 @@ const MatrixArtifactCard: React.FC<{ artifact: MatrixArtifact }> = ({ artifact }
         {artifact.commutator && renderMatrixTable(artifact.commutator, 'Commutator [A, B]')}
       </div>
 
-      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-[#142238] pt-2.5 font-mono text-xs tabular-nums text-[#cfd5e2]">
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-[var(--vb-border-subtle)] pt-2.5 font-mono text-xs tabular-nums text-[var(--vb-muted)]">
         <span>
-          det(A) = <strong className="text-[#60a5fa]">{artifact.determinant}</strong>
+          det(A) = <strong className="text-[var(--vb-accent-text)]">{artifact.determinant}</strong>
         </span>
         <span>
-          Tr(A) = <strong className="text-white">{artifact.trace}</strong>
+          Tr(A) = <strong className="text-[var(--vb-text)]">{artifact.trace}</strong>
         </span>
         <span>
-          λ = <strong className="text-[#ff6b81]">{artifact.eigenvalues.join(', ')}</strong>
-        </span>
-        <span className="text-[#98a0b0]">
-          {artifact.isSymmetric ? 'Symmetric' : 'Asymmetric'} · {artifact.isUnitary ? 'Unitary' : 'Non-unitary'}
+          λ = <strong className="text-[var(--vb-accent2-text)]">{artifact.eigenvalues.join(', ')}</strong>
         </span>
       </div>
     </div>
@@ -232,20 +279,22 @@ const MathPlotArtifactCard: React.FC<{ artifact: MathPlotArtifact }> = ({ artifa
   return (
     <div
       data-testid="verified-plot-artifact"
-      className="my-3 rounded-lg border border-[#182942] bg-[#070b14] p-3.5"
+      className="my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <TrendingUp className="h-4 w-4 text-[#ff1744]" />
-          <span className="font-display text-xs font-semibold text-white">{artifact.title}</span>
+          <TrendingUp className="h-4 w-4 text-[var(--vb-accent-text)]" />
+          <span className="font-display text-xs font-semibold text-[var(--vb-text)]">
+            {artifact.title}
+          </span>
         </div>
-        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#60a5fa]">
+        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--vb-accent2-text)]">
           <CheckCircle2 className="h-3 w-3" />
-          <span>Verified Numerically</span>
+          <span>Verified</span>
         </span>
       </div>
 
-      <div className="mt-2.5 overflow-x-auto rounded border border-[#162238] bg-[#050507] p-2">
+      <div className="mt-2.5 overflow-x-auto rounded-lg border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] p-2">
         <svg
           width="100%"
           viewBox={`0 0 ${width} ${height}`}
@@ -260,18 +309,15 @@ const MathPlotArtifactCard: React.FC<{ artifact: MathPlotArtifact }> = ({ artifa
           }}
           onMouseLeave={() => setHoverIdx(null)}
         >
-          {/* Axes */}
           {zeroY !== null && (
-            <line x1={pad} y1={zeroY} x2={width - pad} y2={zeroY} stroke="#2a2430" strokeWidth="1" />
+            <line x1={pad} y1={zeroY} x2={width - pad} y2={zeroY} stroke="var(--vb-border)" strokeWidth="1" />
           )}
           {zeroX !== null && (
-            <line x1={zeroX} y1={pad} x2={zeroX} y2={height - pad} stroke="#2a2430" strokeWidth="1" />
+            <line x1={zeroX} y1={pad} x2={zeroX} y2={height - pad} stroke="var(--vb-border)" strokeWidth="1" />
           )}
 
-          {/* Curve */}
-          <path d={pathD} fill="none" stroke="#ff1744" strokeWidth="2" strokeLinejoin="round" />
+          <path d={pathD} fill="none" stroke="var(--vb-accent)" strokeWidth="2.2" strokeLinejoin="round" />
 
-          {/* Hover Probe */}
           {hovered && (
             <g>
               <line
@@ -279,18 +325,25 @@ const MathPlotArtifactCard: React.FC<{ artifact: MathPlotArtifact }> = ({ artifa
                 y1={pad}
                 x2={mapX(hovered.x)}
                 y2={height - pad}
-                stroke="#2979ff"
+                stroke="var(--vb-accent2)"
                 strokeDasharray="3 3"
                 strokeWidth="1"
               />
-              <circle cx={mapX(hovered.x)} cy={mapY(hovered.y)} r="4" fill="#60a5fa" />
+              <circle cx={mapX(hovered.x)} cy={mapY(hovered.y)} r="4" fill="var(--vb-accent2)" />
             </g>
           )}
 
-          <text x={pad} y={height - 6} fill="#7d8699" fontSize="10" fontFamily="JetBrains Mono, monospace">
+          <text x={pad} y={height - 6} fill="var(--vb-muted)" fontSize="10" fontFamily="JetBrains Mono, monospace">
             x ∈ [{xMin.toFixed(1)}, {xMax.toFixed(1)}]
           </text>
-          <text x={width - pad} y={height - 6} textAnchor="end" fill="#60a5fa" fontSize="10" fontFamily="JetBrains Mono, monospace">
+          <text
+            x={width - pad}
+            y={height - 6}
+            textAnchor="end"
+            fill="var(--vb-accent-text)"
+            fontSize="10"
+            fontFamily="JetBrains Mono, monospace"
+          >
             {hovered
               ? `(${hovered.x.toFixed(2)}, ${hovered.y.toFixed(3)})`
               : `y ∈ [${yMin.toFixed(2)}, ${yMax.toFixed(2)}]`}
@@ -298,17 +351,17 @@ const MathPlotArtifactCard: React.FC<{ artifact: MathPlotArtifact }> = ({ artifa
         </svg>
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-mono text-xs tabular-nums text-[#cfd5e2]">
+      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-mono text-xs tabular-nums text-[var(--vb-muted)]">
         {artifact.evaluatedValue !== undefined && (
           <span>
             f({artifact.evaluatedAtX ?? 0}) ={' '}
-            <strong className="text-white">{artifact.evaluatedValue.toFixed(5)}</strong>
+            <strong className="text-[var(--vb-text)]">{artifact.evaluatedValue.toFixed(5)}</strong>
           </span>
         )}
         {artifact.derivativeAtX !== undefined && (
           <span>
             f&apos;({artifact.evaluatedAtX ?? 0}) ={' '}
-            <strong className="text-[#ff6b81]">{artifact.derivativeAtX.toFixed(5)}</strong>
+            <strong className="text-[var(--vb-accent-text)]">{artifact.derivativeAtX.toFixed(5)}</strong>
           </span>
         )}
         {artifact.integralValue !== undefined && artifact.integralBounds && (
@@ -321,7 +374,7 @@ const MathPlotArtifactCard: React.FC<{ artifact: MathPlotArtifact }> = ({ artifa
             {Math.abs(artifact.integralBounds[1] - Math.PI) < 1e-6
               ? 'π'
               : Number(artifact.integralBounds[1].toFixed(4))}
-            ] = <strong className="text-[#60a5fa]">{artifact.integralValue.toFixed(6)}</strong>
+            ] = <strong className="text-[var(--vb-accent-text)]">{artifact.integralValue.toFixed(6)}</strong>
           </span>
         )}
       </div>

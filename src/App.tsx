@@ -17,6 +17,9 @@ import {
   LogOut,
   Cloud,
   WifiOff,
+  Sun,
+  Moon,
+  Palette,
 } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
@@ -79,7 +82,19 @@ import { VaultLockScreen } from './components/VaultLockScreen';
 import { MahaddevWatermark } from './components/MahaddevWatermark';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PhoneAccessHubModal, type PhoneHubTab } from './components/PhoneAccessHubModal';
+import { ThemePickerModal } from './components/ThemePickerModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  DEFAULT_CUSTOM_THEME,
+  DEFAULT_THEME_STATE,
+  applyThemeToDocument,
+  loadThemeState,
+  saveThemeState,
+  type ColorMode,
+  type CustomThemeConfig,
+  type ThemePresetId,
+  type ThemeState,
+} from './lib/themeManager';
 import {
   getOrCreateLocalDeviceId,
   loadLocalAccessActivation,
@@ -121,6 +136,43 @@ function loadInitialSettings(): SecuritySettings {
 export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>('chat');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [themeState, setThemeState] = useState<ThemeState>(loadThemeState);
+  const [themeModalOpen, setThemeModalOpen] = useState(false);
+
+  useEffect(() => {
+    applyThemeToDocument(themeState);
+    saveThemeState(themeState);
+  }, [themeState]);
+
+  const handleToggleColorMode = useCallback(() => {
+    setThemeState((prev) => ({
+      ...prev,
+      mode: prev.mode === 'dark' ? 'light' : 'dark',
+    }));
+  }, []);
+
+  const handleChangeColorMode = useCallback((mode: ColorMode) => {
+    setThemeState((prev) => ({ ...prev, mode }));
+  }, []);
+
+  const handleSelectThemePreset = useCallback((preset: ThemePresetId) => {
+    setThemeState((prev) => ({ ...prev, preset }));
+  }, []);
+
+  const handleUpdateCustomTheme = useCallback((patch: Partial<CustomThemeConfig>) => {
+    setThemeState((prev) => ({
+      ...prev,
+      custom: { ...prev.custom, ...patch },
+    }));
+  }, []);
+
+  const handleResetTheme = useCallback(() => {
+    setThemeState({
+      ...DEFAULT_THEME_STATE,
+      custom: { ...DEFAULT_CUSTOM_THEME },
+    });
+  }, []);
 
   const [settings, setSettings] = useState<SecuritySettings>(loadInitialSettings);
   const [hasPasscode, setHasPasscode] = useState<boolean>(
@@ -763,15 +815,15 @@ export default function App() {
 
         const systemPrompt =
           chatStyle === 'hyper-focus'
-            ? `You are Vibex, created by Mahaddev, running 100% locally in Hyper-Focus Mode. Zero greetings, zero small talk. Solve QALR, VCAR, quantum physics, math, and technical problems directly and concisely.${ragContext}`
-            : `You are Vibex, a warm, smart, conversational AI created by Mahaddev, running 100% free and offline inside the user's browser. Chat naturally on everyday topics and solve QALR, VCAR, quantum physics, and math questions clearly.${ragContext}`;
+            ? `You are Vibex (created by Mahaddev) in Focus Mode. Zero greetings, zero filler, zero repetition. Give only the direct, concise answer or shortest clear steps.${ragContext}`
+            : `You are Vibex (created by Mahaddev). Be concise, direct, and helpful. Answer immediately with zero filler or long intros. Keep simple answers to 1-3 sentences.${ragContext}`;
 
         const recentTurns: LocalLlmMessage[] = priorMessages
           .filter((m) => !m.isError && m.content.trim().length > 0)
-          .slice(-10)
+          .slice(-8)
           .map((m) => ({
             role: m.role === 'assistant' ? 'assistant' : 'user',
-            content: m.content.slice(0, 1200),
+            content: m.content.slice(0, 900),
           }));
 
         let localAccumulated = '';
@@ -782,7 +834,7 @@ export default function App() {
               localAccumulated += chunk;
               updateAssistantLive({ content: localAccumulated });
             },
-            384
+            256
           );
 
           const finalText = (localAccumulated || neuralRes.text || localResult.markdown) + imageNotice;
@@ -1047,32 +1099,34 @@ export default function App() {
   }
 
   const navItems: { id: WorkspaceView; label: string; icon: React.ReactNode }[] = [
-    { id: 'chat', label: 'Quantum Chat', icon: <MessageSquare className="h-4 w-4" /> },
+    { id: 'chat', label: 'Chat', icon: <MessageSquare className="h-4 w-4" /> },
     { id: 'quantum-lab', label: 'Quantum Lab', icon: <Atom className="h-4 w-4" /> },
-    { id: 'security', label: 'Security Vault', icon: <Shield className="h-4 w-4" /> },
+    { id: 'security', label: 'Vault', icon: <Shield className="h-4 w-4" /> },
     { id: 'apk-builder', label: 'Android APK', icon: <Smartphone className="h-4 w-4" /> },
   ];
 
+  const activeNavLabel = navItems.find((n) => n.id === activeView)?.label ?? 'Vibex';
+
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-[#09090e] text-[#f2f4f8]">
+    <div className="flex h-full flex-col bg-[var(--vb-surface)] text-[var(--vb-text)]">
       {/* Brand Header */}
-      <div className="flex items-center justify-between border-b border-[#1e1318] px-4 py-3.5">
-        <span className="font-display text-lg font-bold tracking-[0.14em] text-[#ff1744]">
+      <div className="flex items-center justify-between border-b border-[var(--vb-border-subtle)] px-4 py-3.5">
+        <span className="font-display text-lg font-bold tracking-[0.14em] text-[var(--vb-accent-text)]">
           VIBEX
         </span>
         <button
           type="button"
           onClick={handleNewSession}
-          aria-label="New Quantum Session"
-          className="inline-flex items-center gap-1 rounded-md border border-[#ff1744]/50 bg-[#1a090e] px-2.5 py-1 text-xs font-medium text-[#ff6b81] transition-colors hover:bg-[#ff1744] hover:text-[#050507]"
+          aria-label="New Session"
+          className="inline-flex items-center gap-1 rounded-lg bg-[var(--vb-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)]"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>New</span>
         </button>
       </div>
 
-      {/* Primary Workspace Navigation */}
-      <nav aria-label="Primary Workspace" className="space-y-1 border-b border-[#1a151e] p-3">
+      {/* Primary Navigation */}
+      <nav aria-label="Primary Workspace" className="space-y-1 border-b border-[var(--vb-border-subtle)] p-3">
         {navItems.map((item) => {
           const active = activeView === item.id;
           return (
@@ -1085,31 +1139,33 @@ export default function App() {
               }}
               className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
                 active
-                  ? 'border border-[#ff1744]/50 bg-[#18090e] text-white'
-                  : 'border border-transparent text-[#9fa7b8] hover:bg-[#12121a] hover:text-white'
+                  ? 'border border-[var(--vb-accent)]/45 bg-[var(--vb-accent-soft)] text-[var(--vb-accent-text)]'
+                  : 'border border-transparent text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]'
               }`}
             >
-              <span className={active ? 'text-[#ff1744]' : 'text-[#7c8496]'}>{item.icon}</span>
+              <span className={active ? 'text-[var(--vb-accent-text)]' : 'text-[var(--vb-muted)]'}>
+                {item.icon}
+              </span>
               <span>{item.label}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Encrypted Past Sessions List (Save / Search / Load / Delete) */}
+      {/* Saved Sessions */}
       <div className="flex min-h-0 flex-1 flex-col p-3">
         <div className="mb-2 flex items-center justify-between px-1">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#8e96a8]">
-            <Database className="h-3.5 w-3.5 text-[#60a5fa]" />
-            <span>Encrypted Sessions ({sessions.length})</span>
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--vb-muted)]">
+            <Database className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
+            <span>History ({sessions.length})</span>
           </div>
           <button
             type="button"
             onClick={() => {
               void handleSaveCurrentSession();
             }}
-            aria-label="Save active session to encrypted vault"
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#60a5fa] transition-colors hover:bg-[#0a1a33]"
+            aria-label="Save session"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent-soft)]"
           >
             {saveFeedback ? (
               <>
@@ -1126,14 +1182,14 @@ export default function App() {
         </div>
 
         <div className="relative mb-2">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#6b7385]" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--vb-muted)]" />
           <input
             type="search"
             value={sessionSearch}
             onChange={(e) => setSessionSearch(e.target.value)}
-            placeholder="Filter encrypted history..."
-            aria-label="Filter encrypted history"
-            className="w-full rounded-lg border border-[#201924] bg-[#060609] py-1.5 pr-2.5 pl-8 text-xs text-white placeholder-[#687082] outline-none focus:border-[#ff1744]"
+            placeholder="Search chats..."
+            aria-label="Search chats"
+            className="w-full rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] py-1.5 pr-2.5 pl-8 text-xs text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
           />
         </div>
 
@@ -1142,8 +1198,8 @@ export default function App() {
           className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5"
         >
           {filteredSessions.length === 0 ? (
-            <p className="px-2 py-4 text-center text-xs text-[#6f7789]">
-              No matching encrypted sessions.
+            <p className="px-2 py-4 text-center text-xs text-[var(--vb-muted)]">
+              No chats found.
             </p>
           ) : (
             filteredSessions.map((session) => {
@@ -1153,8 +1209,8 @@ export default function App() {
                   key={session.id}
                   className={`group flex items-center justify-between gap-1 rounded-lg border px-2.5 py-2 transition-colors ${
                     isCurrent
-                      ? 'border-[#ff1744]/40 bg-[#15090d]'
-                      : 'border-transparent hover:border-[#221924] hover:bg-[#111118]'
+                      ? 'border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)]'
+                      : 'border-transparent hover:border-[var(--vb-border-subtle)] hover:bg-[var(--vb-elevated)]'
                   }`}
                 >
                   <button
@@ -1166,11 +1222,11 @@ export default function App() {
                     }}
                     className="min-w-0 flex-1 text-left"
                   >
-                    <div className="truncate text-xs font-medium text-[#edf0f7]">
+                    <div className="truncate text-xs font-medium text-[var(--vb-text)]">
                       {session.title}
                     </div>
-                    <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[#7e8699]">
-                      {session.messages.length} msgs · AES-256
+                    <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--vb-muted)]">
+                      {session.messages.length} msgs
                     </div>
                   </button>
                   <button
@@ -1179,7 +1235,7 @@ export default function App() {
                       void handleDeleteSession(session.id);
                     }}
                     aria-label={`Delete session ${session.title}`}
-                    className="rounded p-1 text-[#788092] opacity-70 transition-colors hover:bg-[#2a0c14] hover:text-[#ff4d6d] group-hover:opacity-100"
+                    className="rounded p-1 text-[var(--vb-muted)] opacity-70 transition-colors hover:bg-[var(--vb-danger-soft)] hover:text-[var(--vb-danger-text)] group-hover:opacity-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -1190,9 +1246,12 @@ export default function App() {
         </div>
       </div>
 
-      {/* Sidebar Cloud Account + Phone PWA Install + Security Footer */}
-      <div className="space-y-2.5 border-t border-[#1e1318] p-3">
-        <div data-testid="firebase-auth-card" className="rounded-lg border border-[#1a2235] bg-[#06070c] p-2.5">
+      {/* Sidebar Account & Install Footer */}
+      <div className="space-y-2 border-t border-[var(--vb-border-subtle)] p-3">
+        <div
+          data-testid="firebase-auth-card"
+          className="rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] p-2.5"
+        >
           {firebaseUser ? (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
@@ -1201,26 +1260,26 @@ export default function App() {
                     src={firebaseUser.photoURL}
                     alt={firebaseUser.displayName || 'Account avatar'}
                     referrerPolicy="no-referrer"
-                    className="h-7 w-7 rounded-full border border-[#2979ff]/50 object-cover"
+                    className="h-7 w-7 rounded-full border border-[var(--vb-accent)]/50 object-cover"
                   />
                 ) : (
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#102348] font-mono text-xs font-bold text-[#60a5fa]">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--vb-accent-soft)] font-mono text-xs font-bold text-[var(--vb-accent-text)]">
                     {(firebaseUser.displayName || firebaseUser.email || 'U').slice(0, 1).toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-white">
+                  <div className="truncate text-xs font-medium text-[var(--vb-text)]">
                     {firebaseUser.displayName || 'Vibex User'}
                   </div>
-                  <div className="truncate font-mono text-[10px] text-[#7f8aa0]">
+                  <div className="truncate font-mono text-[10px] text-[var(--vb-muted)]">
                     {firebaseUser.email}
                   </div>
                 </div>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#60a5fa]">
+                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--vb-accent-text)]">
                   <Cloud className="h-3 w-3" />
-                  <span>{isOnline ? (cloudSynced ? 'Cloud Synced' : 'Syncing...') : 'Offline Cache'}</span>
+                  <span>{isOnline ? (cloudSynced ? 'Synced' : 'Syncing...') : 'Offline'}</span>
                 </span>
                 <button
                   type="button"
@@ -1229,7 +1288,7 @@ export default function App() {
                   onClick={() => {
                     void handleGoogleSignOut();
                   }}
-                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-[#ff6b81] transition-colors hover:bg-[#2a0c14] hover:text-white disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-[var(--vb-danger-text)] transition-colors hover:bg-[var(--vb-danger-soft)] disabled:opacity-50"
                 >
                   <LogOut className="h-3 w-3" />
                   <span>Sign out</span>
@@ -1244,14 +1303,14 @@ export default function App() {
               onClick={() => {
                 void handleGoogleSignIn();
               }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#2a334a] bg-[#0c111e] px-2.5 py-1.5 text-xs font-medium text-[#e2e8f4] transition-colors hover:border-[#2979ff] hover:bg-[#111b33] hover:text-white disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--vb-border)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--vb-text)] transition-colors hover:border-[var(--vb-accent)] disabled:opacity-50"
             >
-              <LogIn className="h-3.5 w-3.5 text-[#60a5fa]" />
+              <LogIn className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
               <span>{authBusy ? 'Signing in...' : 'Sign in with Google'}</span>
             </button>
           )}
           {authNotice && (
-            <p className="mt-1.5 text-[10px] leading-snug text-[#ff6b81]">{authNotice}</p>
+            <p className="mt-1.5 text-[10px] leading-snug text-[var(--vb-danger-text)]">{authNotice}</p>
           )}
         </div>
 
@@ -1262,15 +1321,11 @@ export default function App() {
           onOpenHub={openPhoneHub}
         />
 
-        <div className="flex items-center justify-between text-[11px] font-mono text-[#60a5fa]">
-          <span>AES-256-GCM At Rest</span>
-          <span className="tabular-nums text-[#8d96a8]">{rawDbRecords.length} rows</span>
-        </div>
         {hasPasscode && (
           <button
             type="button"
             onClick={handleLockVaultNow}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#2d161e] bg-[#12080b] px-3 py-1.5 text-xs font-medium text-[#ff6b81] transition-colors hover:border-[#ff1744] hover:text-white"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] px-3 py-1.5 text-xs font-medium text-[var(--vb-danger-text)] transition-colors hover:border-[var(--vb-danger)]"
           >
             <Lock className="h-3.5 w-3.5" />
             <span>Lock Vault</span>
@@ -1282,48 +1337,66 @@ export default function App() {
 
   return (
     <div
-      className={`relative flex h-[100dvh] w-full overflow-hidden bg-[#050507] text-[#f2f4f8] transition-all ${
+      className={`relative flex h-[100dvh] w-full overflow-hidden bg-[var(--vb-bg)] text-[var(--vb-text)] transition-all ${
         windowBlurred ? 'blur-md select-none' : ''
       }`}
     >
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-[#1f1419] md:block">
+      <aside className="hidden w-64 shrink-0 border-r border-[var(--vb-border-subtle)] md:block">
         {sidebarContent}
       </aside>
 
       {/* Mobile Drawer Overlay */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
-          <div className="w-72 max-w-[82vw] border-r border-[#2a151c] bg-[#09090e]">
+          <div className="w-72 max-w-[82vw] border-r border-[var(--vb-border)] bg-[var(--vb-surface)]">
             {sidebarContent}
           </div>
           <button
             type="button"
             aria-label="Close navigation menu"
             onClick={() => setMobileMenuOpen(false)}
-            className="flex-1 bg-black/70"
+            className="flex-1 bg-black/60"
           />
         </div>
       )}
 
       {/* Main Content Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile Top Bar */}
-        <header className="flex items-center justify-between gap-2 border-b border-[#1f1419] bg-[#09090e] px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
+        {/* Mobile Top Bar with Bright/Dark Toggle + Themes */}
+        <header className="flex items-center justify-between gap-2 border-b border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#24161b] text-[#edf0f7]"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--vb-border)] text-[var(--vb-text)]"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
-            <span className="font-display text-base font-bold tracking-[0.14em] text-[#ff1744]">
+            <span className="font-display text-base font-bold tracking-[0.14em] text-[var(--vb-accent-text)]">
               VIBEX
             </span>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="mobile-theme-mode-toggle"
+              onClick={handleToggleColorMode}
+              aria-label={themeState.mode === 'dark' ? 'Switch to Bright Mode' : 'Switch to Dark Mode'}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] text-[var(--vb-accent-text)]"
+            >
+              {themeState.mode === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              data-testid="mobile-open-themes-btn"
+              onClick={() => setThemeModalOpen(true)}
+              aria-label="Open Themes"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent-text)]"
+            >
+              <Palette className="h-4 w-4" />
+            </button>
             <PWAInstallButton
               compact
               isInstallable={pwa.isInstallable}
@@ -1335,7 +1408,7 @@ export default function App() {
               type="button"
               onClick={handleNewSession}
               aria-label="Start new session"
-              className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#ff1744] px-2.5 text-xs font-semibold text-[#050507]"
+              className="inline-flex h-9 items-center gap-1 rounded-lg bg-[var(--vb-accent)] px-2.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>New</span>
@@ -1343,19 +1416,53 @@ export default function App() {
           </div>
         </header>
 
-        {/* Automatic Offline Phone Mode Banner */}
+        {/* Desktop Secondary View Top Bar (gives instant Bright/Dark & Themes access in Lab/Vault/APK too) */}
+        {activeView !== 'chat' && (
+          <div className="hidden items-center justify-between border-b border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-6 py-2 md:flex">
+            <span className="font-display text-sm font-semibold text-[var(--vb-text)]">
+              {activeNavLabel}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleToggleColorMode}
+                aria-label={themeState.mode === 'dark' ? 'Switch to Bright Mode' : 'Switch to Dark Mode'}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--vb-text)] transition-colors hover:border-[var(--vb-accent)]"
+              >
+                {themeState.mode === 'dark' ? (
+                  <>
+                    <Sun className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
+                    <span>Bright</span>
+                  </>
+                ) : (
+                  <>
+                    <Moon className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
+                    <span>Dark</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setThemeModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--vb-accent-text)] transition-colors hover:border-[var(--vb-accent)]"
+              >
+                <Palette className="h-3.5 w-3.5" />
+                <span>Themes</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Offline Banner */}
         {!isOnline && (
           <div
             data-testid="offline-banner"
-            className="flex items-center justify-between gap-2 border-b border-[#1e3a6e] bg-[#08152b] px-4 py-1.5 text-xs text-[#93c5fd]"
+            className="flex items-center justify-between gap-2 border-b border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-4 py-1.5 text-xs text-[var(--vb-accent-text)]"
           >
             <div className="flex items-center gap-2">
-              <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#60a5fa]" />
-              <span>Offline on Device — Local AI &amp; AES-256 Vault Active</span>
+              <WifiOff className="h-3.5 w-3.5 shrink-0" />
+              <span>Offline Mode — Local AI Active</span>
             </div>
-            <span className="hidden font-mono text-[10px] text-[#60a5fa] sm:inline">
-              0 Network Required
-            </span>
           </div>
         )}
 
@@ -1372,8 +1479,10 @@ export default function App() {
               apiConfigured={apiConfigured}
               isStreaming={isStreaming}
               streamingStatus={streamingStatus}
-              ragDocumentCount={allRagDocuments.length}
               localLlmState={localLlmState}
+              colorMode={themeState.mode}
+              onToggleColorMode={handleToggleColorMode}
+              onOpenThemes={() => setThemeModalOpen(true)}
               onChangeEngineMode={handleChangeEngineMode}
               onChangeReasoningLevel={setReasoningLevel}
               onChangePersona={setPersona}
@@ -1431,11 +1540,11 @@ export default function App() {
           )}
         </main>
 
-        {/* Mobile Bottom Navigation Bar for Native One-Thumb Phone Ergonomics */}
+        {/* Mobile Bottom Navigation */}
         <nav
           aria-label="Mobile Workspace Navigation"
           data-testid="mobile-bottom-nav"
-          className="grid grid-cols-4 border-t border-[#1e141a] bg-[#08090f] pb-[env(safe-area-inset-bottom)] md:hidden"
+          className="grid grid-cols-4 border-t border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] pb-[env(safe-area-inset-bottom)] md:hidden"
         >
           {navItems.map((item) => {
             const active = activeView === item.id;
@@ -1453,21 +1562,34 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveView(item.id)}
                 className={`flex min-h-[48px] flex-col items-center justify-center gap-1 py-1.5 text-[11px] font-medium transition-colors ${
-                  active ? 'text-[#ff1744]' : 'text-[#8e97ab] hover:text-white'
+                  active
+                    ? 'text-[var(--vb-accent-text)]'
+                    : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
                 }`}
               >
-                <span className={active ? 'text-[#ff1744]' : 'text-[#7b8499]'}>{item.icon}</span>
+                <span>{item.icon}</span>
                 <span>{shortLabel}</span>
               </button>
             );
           })}
         </nav>
 
-        {/* Persistent Bottom-Right Branding Bar (Zero Overlap) */}
+        {/* Persistent Bottom-Right Branding Bar */}
         <MahaddevWatermark variant="bar" />
       </div>
 
-      {/* Unified Phone Install & 100-Phone Access Hub */}
+      {/* Themes & Appearance Modal */}
+      <ThemePickerModal
+        open={themeModalOpen}
+        themeState={themeState}
+        onClose={() => setThemeModalOpen(false)}
+        onChangeMode={handleChangeColorMode}
+        onSelectPreset={handleSelectThemePreset}
+        onUpdateCustom={handleUpdateCustomTheme}
+        onResetTheme={handleResetTheme}
+      />
+
+      {/* Phone Install & 100-Phone Access Hub */}
       <PhoneAccessHubModal
         open={phoneHubOpen}
         initialTab={phoneHubTab}

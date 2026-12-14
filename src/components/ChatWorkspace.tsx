@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Square,
-  ShieldCheck,
   Cpu,
   Zap,
   Copy,
@@ -25,6 +24,10 @@ import {
   Download,
   RotateCcw,
   Power,
+  Sun,
+  Moon,
+  Palette,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type {
   ChatMessage,
@@ -36,6 +39,7 @@ import type {
   ReasoningTier,
 } from '../types';
 import type { QuantumGateOp } from '../lib/quantumEngine';
+import type { ColorMode } from '../lib/themeManager';
 import { MarkdownMath } from './MarkdownMath';
 import { InlineVerifiedArtifact } from './InlineVerifiedArtifact';
 
@@ -50,8 +54,10 @@ interface ChatWorkspaceProps {
   apiConfigured: boolean | null;
   isStreaming: boolean;
   streamingStatus: string | null;
-  ragDocumentCount: number;
   localLlmState: LocalLlmState;
+  colorMode: ColorMode;
+  onToggleColorMode: () => void;
+  onOpenThemes: () => void;
   onChangeEngineMode: (mode: EngineMode) => void;
   onChangeReasoningLevel: (level: ReasoningTier) => void;
   onChangePersona: (persona: DomainPersona) => void;
@@ -68,22 +74,20 @@ interface ChatWorkspaceProps {
 
 const ONLINE_STARTER_PROMPTS = [
   {
-    title: 'QALR Quantitative & Series',
-    prompt: 'Find the next number in the series 2, 6, 12, 20, 30 and explain the pattern.',
+    title: 'QALR Number Series',
+    prompt: 'Find the next number in 2, 6, 12, 20, 30.',
   },
   {
-    title: 'Quantum Circuit & Entropy',
-    prompt:
-      'Simulate H(q0) -> T(q0) -> CNOT(q0, q1) and compute its basis probabilities and entanglement entropy.',
+    title: 'Quantum Circuit',
+    prompt: 'Simulate H(q0) -> T(q0) -> CNOT(q0, q1) and compute probabilities and entropy.',
   },
   {
-    title: 'VCAR Analytical Reasoning',
-    prompt:
-      'Explain VCAR syllogism rules, necessary vs sufficient conditions, and how to weaken an argument.',
+    title: 'VCAR Logic Rules',
+    prompt: 'Summarize VCAR syllogism rules and how to weaken an argument.',
   },
   {
-    title: 'Matrix & Calculus Verification',
-    prompt: 'Integrate sin(x)^2 from 0 to pi and plot the curve with verified quadrature.',
+    title: 'Calculus & Plot',
+    prompt: 'Integrate sin(x)^2 from 0 to pi and plot it.',
   },
 ];
 
@@ -91,14 +95,14 @@ const REASONING_TIERS: { value: ReasoningTier; label: string }[] = [
   { value: 'LOW', label: 'Low' },
   { value: 'MEDIUM', label: 'Med' },
   { value: 'HIGH', label: 'High' },
-  { value: 'XHIGH', label: 'XHigh' },
+  { value: 'XHIGH', label: 'Max' },
 ];
 
 const PERSONA_OPTIONS: { value: DomainPersona; label: string }[] = [
-  { value: 'quantum-physicist', label: 'Quantum Physicist' },
+  { value: 'quantum-physicist', label: 'Quantum' },
   { value: 'math-olympiad', label: 'QALR & Math' },
-  { value: 'cryptography', label: 'Cryptography' },
-  { value: 'general-scientist', label: 'General & VCAR' },
+  { value: 'cryptography', label: 'Security' },
+  { value: 'general-scientist', label: 'General' },
 ];
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -126,8 +130,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   apiConfigured,
   isStreaming,
   streamingStatus,
-  ragDocumentCount,
   localLlmState,
+  colorMode,
+  onToggleColorMode,
+  onOpenThemes,
   onChangeEngineMode,
   onChangeReasoningLevel,
   onChangePersona,
@@ -146,6 +152,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [attachedImage, setAttachedImage] = useState<ImageAttachment | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
+  const [showOptions, setShowOptions] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
 
@@ -211,18 +218,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const readImageFile = (file: File) => {
     setAttachError(null);
     if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-      setAttachError('Unsupported format. Upload PNG, JPEG, or WebP problem images.');
+      setAttachError('Unsupported format. Upload PNG, JPEG, or WebP images.');
       return;
     }
     if (file.size > MAX_IMAGE_BYTES) {
-      setAttachError('Image exceeds 4 MB limit. Please compress or crop the equation.');
+      setAttachError('Image exceeds 4 MB limit.');
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setAttachedImage({
-          fileName: file.name || 'equation-image.png',
+          fileName: file.name || 'image.png',
           mimeType: file.type,
           dataUrl: reader.result,
         });
@@ -233,9 +240,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      readImageFile(file);
-    }
+    if (file) readImageFile(file);
     e.target.value = '';
   };
 
@@ -258,8 +263,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     e?.preventDefault();
     const trimmed = input.trim();
     if ((!trimmed && !attachedImage) || isStreaming) return;
-    const effectivePrompt =
-      trimmed || 'Solve the mathematical, QALR, or quantum problem shown in this image step by step.';
+    const effectivePrompt = trimmed || 'Solve the problem shown in this image concisely.';
     const pendingImg = attachedImage ?? undefined;
     setInput('');
     setAttachedImage(null);
@@ -293,42 +297,39 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const isHyperFocus = chatStyle === 'hyper-focus';
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#050507]">
-      {/* Minimal Gemini-Style Top Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-[#181926] bg-[#08090f] px-2.5 py-1.5 sm:flex-wrap sm:gap-2.5 sm:px-4 sm:py-2.5 lg:px-6">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto sm:flex-initial sm:flex-wrap sm:gap-2.5">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--vb-bg)] text-[var(--vb-text)]">
+      {/* Clean Minimal Top Bar */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-3 py-2 lg:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
           <div
             role="group"
             aria-label="AI Engine Mode"
-            className="inline-flex shrink-0 items-center rounded-xl border border-[#1d2233] bg-[#050507] p-0.5"
+            className="inline-flex shrink-0 items-center rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-0.5"
           >
             <button
               type="button"
               disabled={airGappedEnforced}
-              title="Smart auto-routing: Gemini 3.1 Flash Lite for instant chat + Gemini 4 Hydrogen for deep reasoning"
               onClick={() => onChangeEngineMode('gemini-4-hydrogen')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 !isOffline
-                  ? 'bg-[#ff1744] text-white font-semibold'
-                  : 'text-[#9aa4b8] hover:text-white disabled:cursor-not-allowed disabled:opacity-40'
+                  ? 'bg-[var(--vb-accent)] font-semibold text-[var(--vb-accent-fg)]'
+                  : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)] disabled:cursor-not-allowed disabled:opacity-40'
               }`}
             >
-              <Zap className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-              <span className="sm:hidden">Gemini</span>
-              <span className="hidden sm:inline">Gemini Auto</span>
+              <Zap className="h-3.5 w-3.5" />
+              <span>Gemini</span>
             </button>
             <button
               type="button"
               onClick={() => onChangeEngineMode('local-offline')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 isOffline
-                  ? 'bg-[#2979ff] text-white font-semibold'
-                  : 'text-[#9aa4b8] hover:text-white'
+                  ? 'bg-[var(--vb-accent)] font-semibold text-[var(--vb-accent-fg)]'
+                  : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
               }`}
             >
-              <Cpu className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-              <span className="sm:hidden">Offline</span>
-              <span className="hidden sm:inline">Local Offline (Free)</span>
+              <Cpu className="h-3.5 w-3.5" />
+              <span>Offline</span>
             </button>
           </div>
 
@@ -336,145 +337,141 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             role="group"
             aria-label="Conversation Style"
             data-testid="chat-style-toggle"
-            className="inline-flex shrink-0 items-center rounded-xl border border-[#1d2233] bg-[#050507] p-0.5"
+            className="inline-flex shrink-0 items-center rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-0.5"
           >
             <button
               type="button"
               aria-pressed={!isHyperFocus}
               onClick={() => onChangeChatStyle('casual')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-xs ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 !isHyperFocus
-                  ? 'bg-[#0c1e3a] text-[#60a5fa] border border-[#2979ff]/50'
-                  : 'text-[#8f99ad] hover:text-white'
+                  ? 'bg-[var(--vb-accent-soft)] font-semibold text-[var(--vb-accent-text)]'
+                  : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
               }`}
             >
-              <MessageCircle className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+              <MessageCircle className="h-3.5 w-3.5" />
               <span>Casual</span>
             </button>
             <button
               type="button"
               aria-pressed={isHyperFocus}
               onClick={() => onChangeChatStyle('hyper-focus')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-xs ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 isHyperFocus
-                  ? 'bg-[#220a11] text-[#ff4d6d] border border-[#ff1744]/50'
-                  : 'text-[#8f99ad] hover:text-white'
+                  ? 'bg-[var(--vb-accent2-soft)] font-semibold text-[var(--vb-accent2-text)]'
+                  : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
               }`}
             >
-              <Target className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-              <span className="sm:hidden">Focus</span>
-              <span className="hidden sm:inline">Hyper-Focus</span>
+              <Target className="h-3.5 w-3.5" />
+              <span>Focus</span>
             </button>
           </div>
+
+          {airGappedEnforced && (
+            <button
+              type="button"
+              onClick={onDisableAirGap}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--vb-accent-text)] hover:opacity-85"
+            >
+              <WifiOff className="h-3 w-3" />
+              <span>Exit Air-Gap</span>
+            </button>
+          )}
         </div>
 
-        <div className="hidden shrink-0 items-center gap-2 text-xs text-[#98a0b0] sm:flex">
-          {airGappedEnforced ? (
-            <div className="flex items-center gap-2 text-[#60a5fa]">
-              <WifiOff className="h-3.5 w-3.5" />
-              <span className="font-mono">Air-Gapped · {ragDocumentCount} RAG Docs</span>
-              <button
-                type="button"
-                onClick={onDisableAirGap}
-                className="ml-1 text-[#ff6b81] underline underline-offset-4 hover:text-[#ff1744]"
-              >
-                Disable
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 font-mono text-[11px]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#60a5fa]" />
-              <span className="text-[#60a5fa]">AES-256</span>
-              <span aria-hidden="true" className="text-[#4a5060]">
-                ·
-              </span>
-              <span className="text-[#9fa7b8]">{ragDocumentCount} RAG Packs</span>
-              {apiConfigured === false && !isOffline && (
-                <>
-                  <span aria-hidden="true" className="text-[#4a5060]">
-                    ·
-                  </span>
-                  <span className="text-[#ff8a9e]">API key not set</span>
-                </>
-              )}
-            </div>
-          )}
+        {/* Bright/Dark Mode Toggle + Themes Button (Desktop) */}
+        <div className="hidden shrink-0 items-center gap-1.5 md:flex">
+          <button
+            type="button"
+            data-testid="theme-mode-toggle"
+            onClick={onToggleColorMode}
+            aria-label={colorMode === 'dark' ? 'Switch to Bright Mode' : 'Switch to Dark Mode'}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--vb-text)] transition-colors hover:border-[var(--vb-accent)]"
+          >
+            {colorMode === 'dark' ? (
+              <>
+                <Sun className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
+                <span>Bright</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
+                <span>Dark</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            data-testid="open-themes-btn"
+            onClick={onOpenThemes}
+            aria-label="Open Themes and Custom Colors"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--vb-accent-text)] transition-colors hover:border-[var(--vb-accent)]"
+          >
+            <Palette className="h-3.5 w-3.5" />
+            <span>Themes</span>
+          </button>
         </div>
       </div>
 
-      {/* In-Browser WebGPU/Wasm Neural AI Control Strip (Local Offline Mode Only) */}
+      {/* Compact In-Browser Local AI Strip (Offline Mode Only) */}
       {isOffline && (
         <div
           data-testid="local-neural-bar"
-          className="border-b border-[#162238] bg-[#070a12] px-2.5 py-1.5 sm:px-4 sm:py-2 lg:px-6"
+          className="border-b border-[var(--vb-border-subtle)] bg-[var(--vb-surface)]/80 px-3 py-1.5 lg:px-6"
         >
-          <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 text-xs sm:flex-wrap sm:gap-2.5">
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 text-xs">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 truncate font-mono text-[10px] sm:flex-wrap sm:gap-2 sm:text-[11px]">
-                <span className="font-semibold text-[#60a5fa]">
-                  <span className="sm:hidden">Local AI</span>
-                  <span className="hidden sm:inline">In-Browser Neural AI</span>
-                </span>
-                <span aria-hidden="true" className="text-[#4a5060]">
-                  ·
-                </span>
-                <span className="text-[#d6e0f2]">
-                  <span className="sm:hidden">Qwen2.5</span>
-                  <span className="hidden sm:inline">Qwen2.5-0.5B (q4)</span>
-                </span>
-                <span aria-hidden="true" className="hidden text-[#4a5060] sm:inline">
-                  ·
-                </span>
-                <span className="hidden tabular-nums text-[#96a3ba] sm:inline">
-                  {localLlmState.statusText}
+              <div className="flex items-center gap-2 truncate text-xs text-[var(--vb-muted)]">
+                <span className="font-medium text-[var(--vb-text)]">Local AI</span>
+                <span>·</span>
+                <span>
+                  {localLlmState.status === 'ready'
+                    ? `Qwen2.5 Ready (${localLlmState.backend?.toUpperCase() || 'WASM'})`
+                    : localLlmState.status === 'downloading'
+                      ? `Downloading ${localLlmState.progress}%`
+                      : 'Instant Math & QALR'}
                 </span>
               </div>
               {localLlmState.status === 'downloading' && (
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#131d30]">
+                <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--vb-elevated)]">
                   <div
-                    className="h-full rounded-full bg-[#2979ff] transition-all duration-200"
+                    className="h-full rounded-full bg-[var(--vb-accent)] transition-all duration-200"
                     style={{ width: `${Math.max(3, localLlmState.progress)}%` }}
                   />
                 </div>
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
-              {localLlmState.status === 'ready' || localLlmState.status === 'generating' ? (
-                <button
-                  type="button"
-                  data-testid="unload-local-llm-btn"
-                  disabled={localLlmState.status === 'generating'}
-                  onClick={onUnloadLocalLlm}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#24324e] bg-[#0b1222] px-2.5 py-1 text-[11px] font-medium text-[#9cb4db] transition-colors hover:border-[#ff1744]/60 hover:text-[#ff6b81] disabled:opacity-40"
-                >
-                  <Power className="h-3 w-3" />
-                  <span>Unload</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="load-local-llm-btn"
-                  disabled={localLlmState.status === 'downloading'}
-                  onClick={onLoadLocalLlm}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2979ff]/60 bg-[#0a1a33] px-2.5 py-1 text-[11px] font-semibold text-[#60a5fa] transition-colors hover:bg-[#2979ff] hover:text-white disabled:cursor-wait disabled:opacity-60 sm:px-3"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>
-                    {localLlmState.status === 'downloading' ? (
-                      `Loading ${localLlmState.progress}%`
-                    ) : localLlmState.status === 'error' ? (
-                      'Retry AI'
-                    ) : (
-                      <>
-                        <span className="sm:hidden">Load AI</span>
-                        <span className="hidden sm:inline">Load Local AI (~350 MB)</span>
-                      </>
-                    )}
-                  </span>
-                </button>
-              )}
-            </div>
+            {localLlmState.status === 'ready' || localLlmState.status === 'generating' ? (
+              <button
+                type="button"
+                data-testid="unload-local-llm-btn"
+                disabled={localLlmState.status === 'generating'}
+                onClick={onUnloadLocalLlm}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)] disabled:opacity-40"
+              >
+                <Power className="h-3 w-3" />
+                <span>Unload</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="load-local-llm-btn"
+                disabled={localLlmState.status === 'downloading'}
+                onClick={onLoadLocalLlm}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--vb-accent)]/50 bg-[var(--vb-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] disabled:cursor-wait disabled:opacity-60"
+              >
+                <Download className="h-3 w-3" />
+                <span>
+                  {localLlmState.status === 'downloading'
+                    ? `${localLlmState.progress}%`
+                    : localLlmState.status === 'error'
+                      ? 'Retry AI'
+                      : 'Load Qwen2.5'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -484,49 +481,40 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         data-testid="chat-scroll-region"
         className="min-h-0 flex-1 overflow-y-auto px-4 py-6 lg:px-8"
       >
-        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-6">
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-5">
           {messages.length === 0 ? (
             <div className="my-auto flex flex-col items-center justify-center py-8 text-center">
-              <p className="font-mono text-xs tracking-wide text-[#60a5fa]">
-                {isHyperFocus
-                  ? 'HYPER-FOCUS MODE · DIRECT PROBLEM SOLVING ONLY'
-                  : isOffline
-                    ? localLlmState.status === 'ready'
-                      ? `100% FREE IN-BROWSER NEURAL AI (${localLlmState.backend?.toUpperCase() || 'WASM'}) · QALR · VCAR · QUANTUM`
-                      : '100% FREE LOCAL ENGINE · QALR · VCAR · QUANTUM · EVERYDAY CHAT'
-                    : 'GEMINI SMART ROUTING · INSTANT CHAT · VERIFIED QALR, VCAR & QUANTUM'}
-              </p>
-              <h1 className="vibex-gemini-title mt-2 font-display text-4xl font-bold tracking-tight sm:text-5xl [text-wrap:balance]">
-                {isHyperFocus ? 'Focus. Solve. Verify.' : 'Hello, Mahaddev'}
+              <h1 className="vibex-gemini-title font-display text-4xl font-bold tracking-tight sm:text-5xl [text-wrap:balance]">
+                {isHyperFocus ? 'Focus Mode' : 'Hello, Mahaddev'}
               </h1>
-              <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#9ca6ba] sm:text-base">
+              <p className="mt-2.5 text-sm text-[var(--vb-muted)]">
                 {isHyperFocus
-                  ? 'Zero small talk. Paste any QALR, VCAR, quantum physics, matrix, or calculus problem for an immediate step-by-step verified solution.'
-                  : isOffline
-                    ? 'Ask anything—chat casually or throw complex QALR, VCAR, quantum mechanics, and math problems at the local offline engine.'
-                    : 'Ask anything—have a casual conversation or solve complex QALR, VCAR, quantum physics, and visual equation problems.'}
+                  ? 'Direct answers only.'
+                  : apiConfigured === false && !isOffline
+                    ? 'Switch to Offline or add a Gemini key to start.'
+                    : 'What would you like to solve?'}
               </p>
 
-              {/* Suggestions strictly omitted in Local Offline Mode per user preference */}
+              {/* Suggestions strictly omitted in Local Offline Mode */}
               {!isOffline && (
                 <div
                   data-testid="online-starter-suggestions"
-                  className="mt-8 grid w-full grid-cols-1 gap-3 text-left sm:grid-cols-2"
+                  className="mt-8 grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2"
                 >
                   {ONLINE_STARTER_PROMPTS.map((item) => (
                     <button
                       key={item.title}
                       type="button"
                       onClick={() => onSendMessage(item.prompt)}
-                      className="group flex flex-col items-start rounded-2xl border border-[#1a2235] bg-[#0a0c13] p-4 text-left transition-colors hover:border-[#2979ff]/70 hover:bg-[#0e1320]"
+                      className="vibex-card-radius group flex flex-col items-start border border-[var(--vb-border)] bg-[var(--vb-surface)] p-3.5 text-left transition-colors hover:border-[var(--vb-accent)] hover:bg-[var(--vb-elevated)]"
                     >
                       <div className="flex w-full items-center justify-between gap-2">
-                        <span className="font-display text-sm font-semibold text-white group-hover:text-[#60a5fa]">
+                        <span className="font-display text-sm font-semibold text-[var(--vb-text)] group-hover:text-[var(--vb-accent-text)]">
                           {item.title}
                         </span>
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#ff1744] group-hover:text-[#60a5fa]" />
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--vb-accent-text)] opacity-80" />
                       </div>
-                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#949fb4]">
+                      <p className="mt-1 line-clamp-1 text-xs text-[var(--vb-muted)]">
                         {item.prompt}
                       </p>
                     </button>
@@ -545,78 +533,39 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`w-full rounded-2xl border px-4 py-3.5 sm:px-5 sm:py-4 ${
+                    className={`vibex-card-radius w-full border px-4 py-3.5 sm:px-5 sm:py-4 ${
                       isUser
-                        ? 'max-w-2xl border-[#ff1744]/35 bg-[#130a10]'
+                        ? 'max-w-2xl border-[var(--vb-user-border)] bg-[var(--vb-user-bg)]'
                         : msg.isError
-                          ? 'max-w-3xl border-[#ff1744]/60 bg-[#18090d]'
-                          : 'max-w-3xl border-[#1a2336] bg-[#0a0c13]'
+                          ? 'max-w-3xl border-[var(--vb-danger)]/50 bg-[var(--vb-danger-soft)]'
+                          : 'max-w-3xl border-[var(--vb-border-subtle)] bg-[var(--vb-assistant-bg)]'
                     }`}
                   >
-                    {/* Header Metadata */}
-                    <div className="mb-2 flex items-center justify-between gap-3 text-xs">
-                      <div className="flex flex-wrap items-center gap-2 font-mono">
-                        <span
-                          className={
-                            isUser
-                              ? 'font-semibold text-[#ff4d6d]'
-                              : msg.isError
-                                ? 'font-semibold text-[#ff4d6d]'
-                                : 'font-semibold text-[#60a5fa]'
-                          }
-                        >
-                          {isUser ? 'You' : 'Vibex'}
-                        </span>
-                        {!isUser && (msg.modelLabel || msg.engineUsed) && (
-                          <>
-                            <span aria-hidden="true" className="text-[#4a5160]">
-                              ·
-                            </span>
-                            <span className="text-[#969fae]">
-                              {msg.modelLabel
-                                ? msg.modelLabel
-                                : msg.engineUsed === 'gemini-4-hydrogen'
-                                  ? `Gemini 4 Hydrogen${msg.reasoningLevel ? ` (${msg.reasoningLevel})` : ''}`
-                                  : 'Local Verified Engine'}
-                            </span>
-                          </>
-                        )}
-                        {!isUser && msg.personaUsed && (
-                          <>
-                            <span aria-hidden="true" className="text-[#4a5160]">
-                              ·
-                            </span>
-                            <span className="text-[#8e96a8]">
-                              {PERSONA_OPTIONS.find((p) => p.value === msg.personaUsed)?.label ??
-                                msg.personaUsed}
-                            </span>
-                          </>
-                        )}
-                        {!isUser && typeof msg.durationMs === 'number' && (
-                          <>
-                            <span aria-hidden="true" className="text-[#4a5160]">
-                              ·
-                            </span>
-                            <span className="tabular-nums text-[#60a5fa]">
-                              {msg.durationMs < 1000
-                                ? `${msg.durationMs}ms`
-                                : `${(msg.durationMs / 1000).toFixed(2)}s`}
-                            </span>
-                          </>
-                        )}
-                      </div>
+                    {/* Minimal Message Header */}
+                    <div className="mb-1.5 flex items-center justify-between gap-3 text-xs">
+                      <span
+                        className={`font-medium ${
+                          isUser
+                            ? 'text-[var(--vb-accent-text)]'
+                            : msg.isError
+                              ? 'text-[var(--vb-danger-text)]'
+                              : 'text-[var(--vb-muted)]'
+                        }`}
+                      >
+                        {isUser ? 'You' : 'Vibex'}
+                      </span>
 
                       {!isUser && msg.content && !msg.isError && (
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg)}
                           aria-label="Copy response"
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#8d96a8] transition-colors hover:bg-[#141c2c] hover:text-white"
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--vb-muted)] transition-colors hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]"
                         >
                           {copiedId === msg.id ? (
                             <>
-                              <Check className="h-3 w-3 text-[#60a5fa]" />
-                              <span className="text-[#60a5fa]">Copied</span>
+                              <Check className="h-3 w-3 text-[var(--vb-accent-text)]" />
+                              <span className="text-[var(--vb-accent-text)]">Copied</span>
                             </>
                           ) : (
                             <>
@@ -630,31 +579,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                     {/* User Image Attachment Preview */}
                     {isUser && msg.imageAttachment && (
-                      <div className="mb-2.5 overflow-hidden rounded-xl border border-[#3a1622] bg-[#080507]">
+                      <div className="mb-2.5 overflow-hidden rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)]">
                         <img
                           src={msg.imageAttachment.dataUrl}
                           alt={msg.imageAttachment.fileName}
                           className="max-h-56 w-auto object-contain"
                         />
-                        <div className="border-t border-[#261218] px-2.5 py-1 font-mono text-[10px] text-[#a7959b]">
-                          {msg.imageAttachment.fileName}
-                        </div>
                       </div>
                     )}
 
-                    {/* Collapsible Thinking / Reasoning Trace */}
+                    {/* Collapsible Reasoning Trace */}
                     {!isUser && msg.thinkingTrace && (
-                      <div className="mb-3 rounded-xl border border-[#1a2236] bg-[#070910]">
+                      <div className="mb-2.5 rounded-xl border border-[var(--vb-border-subtle)] bg-[var(--vb-bg)]">
                         <button
                           type="button"
                           data-testid="thinking-trace-toggle"
                           aria-expanded={thoughtOpen}
                           onClick={() => toggleThought(msg.id)}
-                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-mono text-[11px] text-[#9aa4b8] transition-colors hover:text-white"
+                          className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)]"
                         >
                           <span className="inline-flex items-center gap-1.5">
-                            <Brain className="h-3.5 w-3.5 text-[#ff4d6d]" />
-                            <span>Reasoning Trace</span>
+                            <Brain className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
+                            <span>Steps</span>
                           </span>
                           {thoughtOpen ? (
                             <ChevronDown className="h-3.5 w-3.5" />
@@ -665,7 +611,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         {thoughtOpen && (
                           <div
                             data-testid="thinking-trace-body"
-                            className="border-t border-[#161e30] px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#95a0b8]"
+                            className="border-t border-[var(--vb-border-subtle)] px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[var(--vb-muted)]"
                           >
                             {msg.thinkingTrace}
                           </div>
@@ -675,13 +621,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                     {/* Main Message Body */}
                     {isUser ? (
-                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#f2f4f8]">
+                      <p className="whitespace-pre-wrap text-[length:var(--vb-chat-font-size)] leading-relaxed text-[var(--vb-text)]">
                         {msg.content}
                       </p>
                     ) : msg.isError ? (
                       <div className="space-y-3">
-                        <div className="flex items-start gap-2.5 text-sm text-[#ffb3c0]">
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ff1744]" />
+                        <div className="flex items-start gap-2 text-sm text-[var(--vb-danger-text)]">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vb-danger)]" />
                           <span>{msg.content}</span>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -690,7 +636,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             data-testid="retry-message-btn"
                             onClick={() => onRetryMessage(msg.id)}
                             disabled={isStreaming}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#ff1744]/55 bg-[#220a11] px-3 py-1.5 text-xs font-medium text-[#ff6b81] transition-colors hover:bg-[#ff1744] hover:text-white disabled:opacity-40"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-danger)]/50 bg-[var(--vb-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vb-danger-text)] transition-colors hover:bg-[var(--vb-danger)] hover:text-white disabled:opacity-40"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             <span>Retry</span>
@@ -699,10 +645,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => onChangeEngineMode('local-offline')}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2979ff]/50 bg-[#0a1a33] px-3 py-1.5 text-xs font-medium text-[#60a5fa] transition-colors hover:bg-[#13294b]"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-accent)]/50 bg-[var(--vb-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)]"
                             >
                               <Cpu className="h-3.5 w-3.5" />
-                              <span>Switch to Local Offline (Free)</span>
+                              <span>Use Offline</span>
                             </button>
                           )}
                         </div>
@@ -710,12 +656,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     ) : msg.content ? (
                       <MarkdownMath content={msg.content} />
                     ) : (
-                      <div className="flex items-center gap-2 py-1 font-mono text-xs text-[#9ea6b7]">
-                        <span className="text-[#60a5fa]">{streamingStatus || 'Generating response...'}</span>
+                      <div className="py-1 text-xs text-[var(--vb-muted)]">
+                        {streamingStatus || 'Thinking...'}
                       </div>
                     )}
 
-                    {/* Inline Verified Interactive Artifacts */}
+                    {/* Inline Verified Artifacts */}
                     {!isUser && msg.verifiedArtifacts && msg.verifiedArtifacts.length > 0 && (
                       <div className="mt-3 space-y-2">
                         {msg.verifiedArtifacts.map((artifact, idx) => (
@@ -728,17 +674,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {/* Citations Strip (Web Search & Local Encrypted RAG) */}
+                    {/* Sources */}
                     {!isUser && msg.sources && msg.sources.length > 0 && (
                       <div
                         data-testid="message-sources"
-                        className="mt-3 border-t border-[#182236] pt-2.5"
+                        className="mt-3 border-t border-[var(--vb-border-subtle)] pt-2"
                       >
-                        <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#8891a3]">
-                          <BookOpen className="h-3 w-3 text-[#60a5fa]" />
-                          <span>Verified Sources ({msg.sources.length})</span>
+                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-[var(--vb-muted)]">
+                          <BookOpen className="h-3 w-3 text-[var(--vb-accent-text)]" />
+                          <span>Sources ({msg.sources.length})</span>
                         </div>
-                        <div className="flex flex-col gap-1.5 text-xs">
+                        <div className="flex flex-col gap-1 text-xs">
                           {msg.sources.map((src, idx) =>
                             src.kind === 'web' && src.uri ? (
                               <a
@@ -746,7 +692,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 href={src.uri}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-[#93c5fd] hover:text-[#60a5fa] hover:underline"
+                                className="inline-flex items-center gap-1.5 text-[var(--vb-accent-text)] hover:underline"
                               >
                                 <ExternalLink className="h-3 w-3 shrink-0" />
                                 <span className="truncate">{src.title}</span>
@@ -754,17 +700,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             ) : (
                               <div
                                 key={`${msg.id}-src-${idx}`}
-                                className="text-[11px] leading-relaxed text-[#9ca5b7]"
+                                className="text-[11px] text-[var(--vb-muted)]"
                               >
-                                <span className="font-mono text-[#60a5fa]">[Local RAG]</span>{' '}
-                                <strong className="text-[#e2e7f2]">{src.title}</strong>
-                                {src.snippet && (
-                                  <span className="text-[#858e9f]">
-                                    {' '}
-                                    — {src.snippet.slice(0, 150)}
-                                    {src.snippet.length > 150 ? '…' : ''}
-                                  </span>
-                                )}
+                                <strong className="text-[var(--vb-text)]">{src.title}</strong>
                               </div>
                             )
                           )}
@@ -780,20 +718,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Advanced Gemini-Style Floating Prompt-Giving Bar */}
-      <div className="bg-[#050507] px-2.5 pt-1.5 pb-2 sm:px-4 sm:pt-2 sm:pb-3 lg:px-8">
+      {/* Clean Prompt Composer */}
+      <div className="bg-[var(--vb-bg)] px-3 pt-1.5 pb-2.5 sm:px-4 sm:pb-3 lg:px-8">
         <form onSubmit={handleSubmit} className="mx-auto w-full max-w-3xl">
           {attachError && (
             <div
               role="alert"
-              className="mb-2 flex items-center justify-between rounded-xl border border-[#ff1744]/50 bg-[#1a090d] px-3.5 py-2 text-xs text-[#ff8a9e]"
+              className="mb-2 flex items-center justify-between rounded-xl border border-[var(--vb-danger)]/50 bg-[var(--vb-danger-soft)] px-3 py-2 text-xs text-[var(--vb-danger-text)]"
             >
               <span>{attachError}</span>
               <button
                 type="button"
                 onClick={() => setAttachError(null)}
                 aria-label="Dismiss image error"
-                className="text-[#ff6b81] hover:text-white"
+                className="text-[var(--vb-danger-text)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -803,48 +741,88 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           {attachedImage && (
             <div
               data-testid="composer-image-preview"
-              className="mb-2 inline-flex items-center gap-2.5 rounded-xl border border-[#1f2e4d] bg-[#0a101e] p-1.5 pr-3"
+              className="mb-2 inline-flex items-center gap-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-1.5 pr-3"
             >
               <img
                 src={attachedImage.dataUrl}
                 alt={attachedImage.fileName}
                 className="h-10 w-10 rounded-lg object-cover"
               />
-              <div className="min-w-0 text-xs">
-                <div className="max-w-[180px] truncate font-mono text-[#edf0f7]">
-                  {attachedImage.fileName}
-                </div>
-                <div className="font-mono text-[10px] text-[#60a5fa]">
-                  {isOffline
-                    ? 'Switch to Gemini 4 for vision OCR'
-                    : 'Ready for visual equation solving'}
-                </div>
+              <div className="max-w-[180px] truncate text-xs font-medium text-[var(--vb-text)]">
+                {attachedImage.fileName}
               </div>
               <button
                 type="button"
                 onClick={() => setAttachedImage(null)}
                 aria-label="Remove attached image"
-                className="rounded p-1 text-[#98a0b0] hover:bg-[#2a0c14] hover:text-white"
+                className="rounded p-1 text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
 
-          <div
-            className={`rounded-2xl border bg-[#0b0d14] p-2 transition-all sm:rounded-3xl sm:p-3 ${
-              isHyperFocus
-                ? 'border-[#ff1744]/55 focus-within:border-[#ff1744] focus-within:shadow-[0_0_24px_rgba(255,23,68,0.18)]'
-                : 'border-[#1f2c46] focus-within:border-[#2979ff] focus-within:shadow-[0_0_24px_rgba(41,121,255,0.22)]'
-            }`}
-          >
+          {/* Optional Expandable Options Strip (Persona & Depth) */}
+          {showOptions && (
+            <div
+              data-testid="composer-options-tray"
+              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-surface)] px-3 py-2 text-xs"
+            >
+              <div className="flex items-center gap-2">
+                <label htmlFor="vibex-persona-select" className="text-[var(--vb-muted)]">
+                  Focus
+                </label>
+                <select
+                  id="vibex-persona-select"
+                  data-testid="persona-select"
+                  value={persona}
+                  onChange={(e) => onChangePersona(e.target.value as DomainPersona)}
+                  className="h-7 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2 text-xs font-medium text-[var(--vb-text)] outline-none focus:border-[var(--vb-accent)]"
+                >
+                  {PERSONA_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {!isOffline && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[var(--vb-muted)]">Depth</span>
+                  <div
+                    role="group"
+                    aria-label="Reasoning Depth"
+                    className="inline-flex items-center rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] p-0.5"
+                  >
+                    {REASONING_TIERS.map((tier) => (
+                      <button
+                        key={tier.value}
+                        type="button"
+                        onClick={() => onChangeReasoningLevel(tier.value)}
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          reasoningLevel === tier.value
+                            ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
+                            : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                        }`}
+                      >
+                        {tier.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="vibex-card-radius border border-[var(--vb-border)] bg-[var(--vb-input)] p-2 transition-colors focus-within:border-[var(--vb-accent)] sm:p-2.5">
             <input
               ref={imageInputRef}
               type="file"
               accept="image/png,image/jpeg,image/webp"
               onChange={handleImageFileChange}
               className="hidden"
-              aria-label="Upload equation or problem image"
+              aria-label="Upload image"
             />
 
             <label htmlFor="vibex-prompt-input" className="sr-only">
@@ -859,79 +837,53 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               placeholder="Ask anything"
-              className="max-h-36 min-h-[40px] w-full resize-none bg-transparent px-2 pt-1 pb-1.5 text-[16px] leading-relaxed text-white placeholder-[#7c879c] outline-none sm:max-h-44 sm:min-h-[48px] sm:px-2.5 sm:pb-2 sm:text-[15px]"
+              className="max-h-36 min-h-[40px] w-full resize-none bg-transparent px-2 pt-1 pb-1.5 text-[16px] leading-relaxed text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none sm:max-h-44 sm:min-h-[44px] sm:text-[15px]"
             />
 
-            {/* Integrated Bottom Control Bar Inside the Prompt Box */}
-            <div className="flex items-center justify-between gap-2 border-t border-[#161e2e] pt-2">
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => imageInputRef.current?.click()}
-                  title="Attach equation, QALR, or circuit image (PNG/JPEG/WebP, max 4 MB)"
-                  aria-label="Attach problem image"
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-[#1d273c] bg-[#080a10] px-2.5 text-xs font-medium text-[#a3afc4] transition-colors hover:border-[#2979ff]/70 hover:text-white"
+                  title="Attach image"
+                  aria-label="Attach image"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-2.5 text-xs font-medium text-[var(--vb-muted)] transition-colors hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
                 >
-                  <ImagePlus className="h-3.5 w-3.5 text-[#60a5fa]" />
+                  <ImagePlus className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
                   <span className="hidden sm:inline">Image</span>
                 </button>
 
-                <label htmlFor="vibex-persona-select" className="sr-only">
-                  Domain Persona
-                </label>
-                <select
-                  id="vibex-persona-select"
-                  data-testid="persona-select"
-                  value={persona}
-                  onChange={(e) => onChangePersona(e.target.value as DomainPersona)}
-                  className="h-8 shrink-0 rounded-xl border border-[#1d273c] bg-[#080a10] px-2 font-mono text-[11px] font-medium text-[#d9e2f2] outline-none transition-colors hover:border-[#2979ff]/70 focus:border-[#2979ff] sm:px-2.5"
-                >
-                  {PERSONA_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
                 {!isOffline && (
-                  <>
-                    <div
-                      role="group"
-                      aria-label="Reasoning Depth"
-                      className="inline-flex h-8 shrink-0 items-center rounded-xl border border-[#1d273c] bg-[#080a10] p-0.5"
-                    >
-                      {REASONING_TIERS.map((tier) => (
-                        <button
-                          key={tier.value}
-                          type="button"
-                          onClick={() => onChangeReasoningLevel(tier.value)}
-                          className={`rounded-lg px-2 py-1 font-mono text-[10px] font-medium whitespace-nowrap transition-colors ${
-                            reasoningLevel === tier.value
-                              ? 'bg-[#220a11] text-[#ff4d6d]'
-                              : 'text-[#8c96aa] hover:text-white'
-                          }`}
-                        >
-                          {tier.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      data-testid="web-search-toggle"
-                      aria-pressed={enableSearch}
-                      onClick={() => onToggleSearch(!enableSearch)}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 font-mono text-[11px] font-medium whitespace-nowrap transition-colors ${
-                        enableSearch
-                          ? 'border-[#2979ff]/60 bg-[#0a1a33] text-[#60a5fa]'
-                          : 'border-[#1d273c] bg-[#080a10] text-[#8c96aa] hover:text-white'
-                      }`}
-                    >
-                      <Globe className="h-3.5 w-3.5" />
-                      <span>{enableSearch ? 'Search On' : 'Search Off'}</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    data-testid="web-search-toggle"
+                    aria-pressed={enableSearch}
+                    onClick={() => onToggleSearch(!enableSearch)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                      enableSearch
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent-text)]'
+                        : 'border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Search</span>
+                  </button>
                 )}
+
+                <button
+                  type="button"
+                  data-testid="composer-options-btn"
+                  aria-expanded={showOptions}
+                  onClick={() => setShowOptions((v) => !v)}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                    showOptions
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent-text)]'
+                      : 'border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Tune</span>
+                </button>
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
@@ -939,12 +891,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={toggleVoiceInput}
-                    aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
-                    title={isListening ? 'Stop listening' : 'Voice prompt'}
+                    aria-label={isListening ? 'Stop voice input' : 'Voice input'}
                     className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
                       isListening
-                        ? 'border-[#ff1744] bg-[#240a11] text-[#ff4d6d]'
-                        : 'border-[#1d273c] bg-[#080a10] text-[#9aa6bc] hover:border-[#2979ff] hover:text-white'
+                        ? 'border-[var(--vb-danger)] bg-[var(--vb-danger-soft)] text-[var(--vb-danger-text)]'
+                        : 'border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]'
                     }`}
                   >
                     {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -956,9 +907,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     type="button"
                     onClick={onStopStreaming}
                     aria-label="Stop generating"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#ff1744]/60 bg-[#220a10] px-3.5 text-xs font-semibold text-[#ff6b81] transition-colors hover:bg-[#330e17]"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--vb-danger)]/60 bg-[var(--vb-danger-soft)] px-3.5 text-xs font-semibold text-[var(--vb-danger-text)] transition-colors hover:opacity-90"
                   >
-                    <Square className="h-3.5 w-3.5 fill-current" />
+                    <Square className="h-3 w-3 fill-current" />
                     <span>Stop</span>
                   </button>
                 ) : (
@@ -966,11 +917,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     type="submit"
                     disabled={!input.trim() && !attachedImage}
                     aria-label="Send prompt"
-                    className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition-all disabled:cursor-not-allowed disabled:opacity-35 disabled:shadow-none ${
-                      isOffline
-                        ? 'vibex-glow-blue bg-[#2979ff] hover:bg-[#448aff]'
-                        : 'vibex-glow-red bg-[#ff1744] hover:bg-[#ff335a]'
-                    }`}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--vb-accent)] text-[var(--vb-accent-fg)] transition-all hover:bg-[var(--vb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-35"
                   >
                     <ArrowUp className="h-4 w-4 stroke-[2.5]" />
                   </button>
