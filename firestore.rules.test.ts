@@ -58,11 +58,11 @@ test('Dirty Dozen 9-12: Temporal integrity, immortal fields, and blueprint maxLe
   assert.ok(rulesText.includes(`data.deviceLabel.size() <= ${deviceLabelMax}`));
 });
 
-test('100-Phone Access Pass rules enforce <=100 capacity, active status gate, and atomic getAfter increment', () => {
+test('Open Access Pass rules enforce bounded capacity (<=1000000), active status gate, and atomic getAfter increment', () => {
   assert.match(rulesText, /match \/accessPasses\/\{passCode\}/);
   assert.match(rulesText, /match \/devices\/\{deviceId\}/);
-  assert.match(rulesText, /data\.maxDevices <= 100/);
-  assert.match(rulesText, /data\.slotNumber <= 100/);
+  assert.match(rulesText, /data\.maxDevices <= 1000000/);
+  assert.match(rulesText, /data\.slotNumber <= 1000000/);
   assert.match(rulesText, /getAfter\(/);
   assert.match(rulesText, /data\.status == 'active'/);
   assert.match(rulesText, /incoming\(\)\.activeDevices == existing\(\)\.activeDevices \+ 1/);

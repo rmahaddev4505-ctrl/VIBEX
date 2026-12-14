@@ -42,11 +42,20 @@
           "value": "no-cache, no-store, must-revalidate"
         }
       ]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin-allow-popups"
+        }
+      ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|manifest\\.webmanifest|sw\\.js|workbox-|icon\\.svg|apple-touch-icon\\.png|pwa-|robots\\.txt|favicon\\.ico).*)",
+      "source": "/((?!api/|__/auth/|__/firebase/|assets/|manifest\\.webmanifest|sw\\.js|workbox-|icon\\.svg|apple-touch-icon\\.png|pwa-|robots\\.txt|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]

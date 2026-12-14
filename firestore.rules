@@ -192,7 +192,7 @@ service cloud.firestore {
         data.code == passCode &&
         isValidId(data.ownerId) &&
         data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
-        data.maxDevices is int && data.maxDevices >= 1 && data.maxDevices <= 100 &&
+        data.maxDevices is int && data.maxDevices >= 1 && data.maxDevices <= 1000000 &&
         data.activeDevices is int && data.activeDevices >= 0 && data.activeDevices <= data.maxDevices &&
         data.status in ['active', 'paused'] &&
         data.lastDeviceId is string && data.lastDeviceId.size() <= 128 &&
@@ -235,7 +235,7 @@ service cloud.firestore {
         data.platform in ['android', 'ios', 'desktop'] &&
         data.installedAsPwa is bool &&
         data.offlineReady is bool &&
-        data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 100 &&
+        data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 1000000 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -352,7 +352,7 @@ service cloud.firestore {
       }
     }
 
-    // Collection 4: 100-Phone Access Passes (shareable up to 100 phones)
+    // Collection 4: Open Public Access Passes (unlimited users, up to 1,000,000 tracked devices)
     match /accessPasses/{passCode} {
       // Single-document lookup requires knowing the exact passCode (no PII stored here)
       allow get: if isSignedIn() && isValidPassCode(passCode);
@@ -376,7 +376,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action 1 (Owner / Admin): Update pass label, seat limit (<=100), status, or decrement count on revoke
+          // Action 1 (Owner / Admin): Update pass label, capacity (<=1000000), status, or decrement count on revoke
           (
             (existing().ownerId == request.auth.uid || isAdmin()) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -404,7 +404,7 @@ service cloud.firestore {
         isValidPassCode(passCode) &&
         (existing().ownerId == request.auth.uid || isAdmin());
 
-      // Collection 5: Enrolled Phone Slots (1..100) under a PhoneAccessPass
+      // Collection 5: Registered Device Entries (1..1000000) under an open PhoneAccessPass
       match /devices/{deviceId} {
         allow get: if isVerifiedUser() &&
           isValidPassCode(passCode) &&

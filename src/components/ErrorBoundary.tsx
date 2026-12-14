@@ -35,19 +35,21 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#050507] p-6 text-[#f2f4f8]">
-          <div className="w-full max-w-md rounded-2xl border border-[#ff1744]/50 bg-[#11080c] p-6">
-            <div className="flex items-center gap-2.5 text-[#ff4d6d]">
+        <div className="flex min-h-screen items-center justify-center bg-[var(--vb-bg)] p-6 text-[var(--vb-text)]">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6 shadow-2xl">
+            <div className="flex items-center gap-2.5 text-[var(--vb-danger-text)]">
               <AlertTriangle className="h-5 w-5" />
               <h1 className="font-display text-base font-bold">Vibex Recovery Guard</h1>
             </div>
-            <p className="mt-3 text-xs leading-relaxed text-[#d4dae8]">{this.state.message}</p>
+            <p className="mt-3 text-xs leading-relaxed text-[var(--vb-muted)]">
+              {this.state.message}
+            </p>
             <button
               type="button"
               onClick={() => {
                 this.setState({ hasError: false, message: '' });
               }}
-              className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#2979ff] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3b86ff]"
+              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Resume Vibex</span>

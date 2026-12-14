@@ -5,15 +5,21 @@ import {
   InterruptableStoppingCriteria,
   type TextGenerationPipeline,
 } from '@huggingface/transformers';
+import { getRecommendedDtypes, type QuantizationDtype } from '../lib/offlineReasoning';
 
-// Always fetch quantized ONNX weights from Hugging Face CDN and cache them in browser storage
+// Fetch quantized ONNX weights from Hugging Face CDN once and cache permanently in browser storage
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-const DEFAULT_MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
+const DEFAULT_MODEL_ID = 'onnx-community/Qwen3-1.7B-ONNX';
 
 type WorkerRequest =
-  | { type: 'load'; modelId?: string }
+  | {
+      type: 'load';
+      modelId?: string;
+      preferredWebGpuDtype?: QuantizationDtype;
+      preferredWasmDtype?: QuantizationDtype;
+    }
   | {
       type: 'generate';
       requestId: string;
@@ -57,7 +63,22 @@ function computeAggregateProgress(): number {
   return Math.min(99, Math.round((loaded / total) * 100));
 }
 
-async function ensureLoaded(modelId: string): Promise<void> {
+async function disposeActiveGenerator(): Promise<void> {
+  if (!generator) return;
+  try {
+    await generator.dispose?.();
+  } catch {
+    // ignore cleanup errors
+  }
+  generator = null;
+  loadedModelId = null;
+}
+
+async function ensureLoaded(
+  modelId: string,
+  preferredWebGpuDtype: QuantizationDtype = 'q4f16',
+  preferredWasmDtype: QuantizationDtype = 'q4'
+): Promise<void> {
   if (generator && loadedModelId === modelId) {
     self.postMessage({
       type: 'ready',
@@ -66,6 +87,9 @@ async function ensureLoaded(modelId: string): Promise<void> {
     });
     return;
   }
+
+  // Free memory from any previously loaded model before loading a new one
+  await disposeActiveGenerator();
 
   fileProgressMap.clear();
   activeBackend = await detectBestBackend();
@@ -80,11 +104,11 @@ async function ensureLoaded(modelId: string): Promise<void> {
         : 'Initializing WebAssembly neural engine...',
   });
 
-  const loadWithDevice = async (device: 'webgpu' | 'wasm') => {
+  const loadWithDeviceAndDtype = async (device: 'webgpu' | 'wasm', dtype: QuantizationDtype) => {
     activeBackend = device;
     const created = await pipeline('text-generation', modelId, {
       device,
-      dtype: 'q4',
+      dtype,
       progress_callback: (info: {
         status?: string;
         file?: string;
@@ -102,7 +126,7 @@ async function ensureLoaded(modelId: string): Promise<void> {
             type: 'progress',
             backend: activeBackend,
             progress: pct,
-            statusText: `Downloading & caching ${info.file.split('/').pop()} (${pct}%)`,
+            statusText: `Caching ${info.file.split('/').pop()} (${pct}%)`,
           });
         } else if (info.status === 'initiate' && info.file) {
           self.postMessage({
@@ -117,8 +141,22 @@ async function ensureLoaded(modelId: string): Promise<void> {
     return created as unknown as TextGenerationPipeline;
   };
 
+  const tryDevice = async (device: 'webgpu' | 'wasm'): Promise<TextGenerationPipeline> => {
+    const dtypes = getRecommendedDtypes(device, preferredWebGpuDtype, preferredWasmDtype);
+    let lastError: unknown;
+    for (const dtype of dtypes) {
+      try {
+        fileProgressMap.clear();
+        return await loadWithDeviceAndDtype(device, dtype);
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('Failed to load model weights.');
+  };
+
   try {
-    generator = await loadWithDevice(activeBackend);
+    generator = await tryDevice(activeBackend);
   } catch (webgpuErr) {
     if (activeBackend === 'webgpu') {
       fileProgressMap.clear();
@@ -126,9 +164,9 @@ async function ensureLoaded(modelId: string): Promise<void> {
         type: 'progress',
         backend: 'wasm',
         progress: 2,
-        statusText: 'WebGPU unavailable on this device — switching to WebAssembly CPU...',
+        statusText: 'Switching to WebAssembly CPU for maximum compatibility...',
       });
-      generator = await loadWithDevice('wasm');
+      generator = await tryDevice('wasm');
     } else {
       throw webgpuErr;
     }
@@ -152,13 +190,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
 
   if (msg.type === 'unload') {
     stoppingCriteria.interrupt();
-    try {
-      await generator?.dispose?.();
-    } catch {
-      // ignore dispose errors
-    }
-    generator = null;
-    loadedModelId = null;
+    await disposeActiveGenerator();
     self.postMessage({ type: 'unloaded' });
     return;
   }
@@ -166,7 +198,11 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
   if (msg.type === 'load') {
     const modelId = msg.modelId || DEFAULT_MODEL_ID;
     try {
-      await ensureLoaded(modelId);
+      await ensureLoaded(
+        modelId,
+        msg.preferredWebGpuDtype ?? 'q4f16',
+        msg.preferredWasmDtype ?? 'q4'
+      );
     } catch (err) {
       self.postMessage({
         type: 'error',
@@ -207,11 +243,11 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
       });
 
       await generator(msg.messages, {
-        max_new_tokens: msg.maxNewTokens ?? 384,
+        max_new_tokens: msg.maxNewTokens ?? 512,
         do_sample: true,
-        temperature: 0.65,
+        temperature: 0.6,
         top_p: 0.9,
-        repetition_penalty: 1.08,
+        repetition_penalty: 1.06,
         streamer,
         stopping_criteria: [stoppingCriteria],
       } as Record<string, unknown>);

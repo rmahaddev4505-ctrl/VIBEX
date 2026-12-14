@@ -22,12 +22,12 @@ interface ThemePickerModalProps {
 }
 
 const QUICK_CUSTOM_SWATCHES = [
-  { label: 'Forest Green', accent: '#10b981', accent2: '#14b8a6', surfaceTint: '#061a12' },
-  { label: 'Pine Deep', accent: '#15803d', accent2: '#22c55e', surfaceTint: '#05170c' },
-  { label: 'Teal Mint', accent: '#0d9488', accent2: '#38bdf8', surfaceTint: '#061a1c' },
-  { label: 'Crimson', accent: '#ff1744', accent2: '#2979ff', surfaceTint: '#14080d' },
-  { label: 'Amber Gold', accent: '#f59e0b', accent2: '#fb923c', surfaceTint: '#181108' },
-  { label: 'Indigo', accent: '#6366f1', accent2: '#a855f7', surfaceTint: '#0e0c1f' },
+  { label: 'Pure Black', accent: '#2563eb', accent2: '#60a5fa', surfaceTint: '#000000' },
+  { label: 'Graphite', accent: '#f4f4f5', accent2: '#a1a1aa', surfaceTint: '#111113' },
+  { label: 'Ocean Blue', accent: '#3b82f6', accent2: '#38bdf8', surfaceTint: '#050914' },
+  { label: 'Amber Gold', accent: '#f59e0b', accent2: '#fb923c', surfaceTint: '#120e08' },
+  { label: 'Indigo', accent: '#6366f1', accent2: '#a855f7', surfaceTint: '#0c0a18' },
+  { label: 'Crimson', accent: '#ef4444', accent2: '#fb7185', surfaceTint: '#12080a' },
 ];
 
 export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
@@ -65,17 +65,17 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
       aria-modal="true"
       aria-label="Appearance and Custom Themes"
       data-testid="theme-picker-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-text)] shadow-2xl">
+      <div className="vb-pop-in flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-text)] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--vb-border-subtle)] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Palette className="h-4 w-4 text-[var(--vb-accent-text)]" />
-            <h2 className="font-display text-base font-semibold tracking-wide text-[var(--vb-text)]">
+            <h2 className="text-base font-semibold tracking-tight text-[var(--vb-text)]">
               Themes &amp; Appearance
             </h2>
           </div>
@@ -83,7 +83,7 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
             <button
               type="button"
               onClick={onResetTheme}
-              title="Reset to default Dark Green theme"
+              title="Reset to default Pure Black theme"
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)]"
             >
               <RotateCcw className="h-3 w-3" />

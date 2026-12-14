@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, ArrowRight, RotateCcw, Copy, Check } from 'lucide-react';
+import { Plus, Trash2, ArrowRight, RotateCcw, Copy, Check, FileDown } from 'lucide-react';
 import {
   QUANTUM_CIRCUIT_PRESETS,
   formatComplex,
@@ -7,6 +7,11 @@ import {
   type GateType,
   type QuantumGateOp,
 } from '../lib/quantumEngine';
+import {
+  buildExportFilename,
+  buildQuantumCircuitPdfBlob,
+  triggerBlobDownload,
+} from '../lib/exportReports';
 
 export interface ExternalQuantumCircuit {
   numQubits: number;
@@ -46,6 +51,7 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
   const [targetQubit, setTargetQubit] = useState<number>(0);
   const [controlQubit, setControlQubit] = useState<number>(0);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [exportedPdf, setExportedPdf] = useState(false);
 
   useEffect(() => {
     if (!externalCircuit) return;
@@ -132,19 +138,43 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
     onSendCircuitToChat(prompt);
   };
 
+  const handleExportPdf = () => {
+    const matchedPreset = QUANTUM_CIRCUIT_PRESETS.find(
+      (p) =>
+        p.numQubits === numQubits &&
+        p.gates.length === gates.length &&
+        p.gates.every((pg, idx) => pg.gate === gates[idx]?.gate && pg.target === gates[idx]?.target)
+    );
+    const title = matchedPreset
+      ? `${matchedPreset.name} (${numQubits}-Qubit Circuit)`
+      : `${numQubits}-Qubit Quantum Circuit Report`;
+    const blob = buildQuantumCircuitPdfBlob({
+      title,
+      numQubits,
+      gates,
+      result,
+    });
+    triggerBlobDownload(blob, buildExportFilename('vibex-quantum-circuit', `${numQubits}q`, 'pdf'));
+    setExportedPdf(true);
+    window.setTimeout(() => setExportedPdf(false), 2000);
+  };
+
   const svgWidth = Math.max(480, 120 + gates.length * 64);
   const svgHeight = 40 + numQubits * 52;
 
   return (
-    <div className="h-full overflow-y-auto bg-[#050507] px-4 py-6 pb-14 lg:px-8">
+    <div
+      data-testid="quantum-lab-view"
+      className="vb-simple-black h-full overflow-y-auto bg-[var(--vb-bg)] px-4 py-6 pb-14 text-[var(--vb-text)] transition-colors duration-200 lg:px-8"
+    >
       <div className="mx-auto max-w-6xl space-y-6">
         {/* Header Row */}
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f1419] pb-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--vb-border-subtle)] pb-4">
           <div>
-            <p className="font-mono text-xs text-[#60a5fa]">
+            <p className="font-mono text-xs text-[var(--vb-accent-text)]">
               100% Local Statevector Simulator · Exact Complex Arithmetic
             </p>
-            <h1 className="mt-1 font-display text-2xl font-bold text-white">
+            <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[var(--vb-text)]">
               Quantum Circuit Lab
             </h1>
           </div>
@@ -153,15 +183,33 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
             <button
               type="button"
               onClick={() => setGates([])}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a1920] bg-[#0d0d13] px-3 py-2 text-xs font-medium text-[#d4dae6] transition-colors hover:border-[#ff1744]/50 hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-surface)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Clear Circuit</span>
             </button>
             <button
               type="button"
+              data-testid="lab-export-pdf-btn"
+              onClick={handleExportPdf}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-surface)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+            >
+              {exportedPdf ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>PDF Exported</span>
+                </>
+              ) : (
+                <>
+                  <FileDown className="h-3.5 w-3.5" />
+                  <span>Export PDF</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={handleAnalyzeInChat}
-              className="vibex-glow-red inline-flex items-center gap-1.5 rounded-lg bg-[#ff1744] px-4 py-2 text-xs font-semibold text-[#050507] transition-colors hover:bg-[#ff335a]"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)]"
             >
               <span>Analyze in Vibex Chat</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -171,19 +219,23 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
 
         {/* Presets & Controls */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <section className="space-y-4 rounded-xl border border-[#22151a] bg-[#0b0b10] p-4 lg:col-span-5">
+          <section className="space-y-4 rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-4 lg:col-span-5">
             <div>
-              <h2 className="font-display text-sm font-semibold text-white">Algorithm Presets</h2>
+              <h2 className="font-display text-sm font-semibold text-[var(--vb-text)]">
+                Algorithm Presets
+              </h2>
               <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {QUANTUM_CIRCUIT_PRESETS.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
                     onClick={() => handleLoadPreset(preset.id)}
-                    className="rounded-lg border border-[#211922] bg-[#08080c] px-3 py-2 text-left transition-colors hover:border-[#ff1744]/60 hover:bg-[#140a0e]"
+                    className="rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] px-3 py-2 text-left transition-colors hover:border-[var(--vb-accent)] hover:bg-[var(--vb-elevated)]"
                   >
-                    <div className="font-mono text-xs font-semibold text-white">{preset.name}</div>
-                    <div className="mt-0.5 text-[11px] text-[#8e96a8]">
+                    <div className="font-mono text-xs font-semibold text-[var(--vb-text)]">
+                      {preset.name}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--vb-muted)]">
                       {preset.numQubits} qubits · {preset.gates.length} gates
                     </div>
                   </button>
@@ -191,21 +243,21 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
               </div>
             </div>
 
-            <div className="border-t border-[#1c1822] pt-4">
+            <div className="border-t border-[var(--vb-border-subtle)] pt-4">
               <div className="flex items-center justify-between">
-                <label htmlFor="qubit-count-select" className="text-xs font-medium text-[#d4dae6]">
+                <label htmlFor="qubit-count-select" className="text-xs font-medium text-[var(--vb-text)]">
                   Register Width
                 </label>
-                <div className="inline-flex rounded-lg border border-[#24161b] bg-[#050507] p-0.5">
+                <div className="inline-flex rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-0.5">
                   {[1, 2, 3, 4].map((count) => (
                     <button
                       key={count}
                       type="button"
                       onClick={() => handleQubitCountChange(count)}
-                      className={`rounded-md px-2.5 py-1 font-mono text-xs font-medium transition-colors ${
+                      className={`rounded-lg px-2.5 py-1 font-mono text-xs font-medium transition-colors ${
                         numQubits === count
-                          ? 'bg-[#ff1744] text-[#050507] font-semibold'
-                          : 'text-[#9aa2b3] hover:text-white'
+                          ? 'bg-[var(--vb-accent)] font-semibold text-[var(--vb-accent-fg)]'
+                          : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
                       }`}
                     >
                       {count}Q
@@ -216,14 +268,14 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
 
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <div className="col-span-2">
-                  <label htmlFor="gate-select" className="mb-1 block text-xs text-[#98a0b0]">
+                  <label htmlFor="gate-select" className="mb-1 block text-xs text-[var(--vb-muted)]">
                     Unitary Gate
                   </label>
                   <select
                     id="gate-select"
                     value={selectedGate}
                     onChange={(e) => setSelectedGate(e.target.value as GateType)}
-                    className="w-full rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#ff1744]"
+                    className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 font-mono text-xs text-[var(--vb-text)] outline-none focus:border-[var(--vb-accent)]"
                   >
                     {GATE_OPTIONS.map((g) => (
                       <option
@@ -239,14 +291,17 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
 
                 {isTwoQubitGate && numQubits >= 2 && (
                   <div>
-                    <label htmlFor="control-qubit-select" className="mb-1 block text-xs text-[#98a0b0]">
+                    <label
+                      htmlFor="control-qubit-select"
+                      className="mb-1 block text-xs text-[var(--vb-muted)]"
+                    >
                       Control Qubit
                     </label>
                     <select
                       id="control-qubit-select"
                       value={controlQubit}
                       onChange={(e) => setControlQubit(Number(e.target.value))}
-                      className="w-full rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#ff1744]"
+                      className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 font-mono text-xs text-[var(--vb-text)] outline-none focus:border-[var(--vb-accent)]"
                     >
                       {Array.from({ length: numQubits }, (_, i) => (
                         <option key={i} value={i}>
@@ -258,14 +313,17 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                 )}
 
                 <div className={isTwoQubitGate && numQubits >= 2 ? '' : 'col-span-2'}>
-                  <label htmlFor="target-qubit-select" className="mb-1 block text-xs text-[#98a0b0]">
+                  <label
+                    htmlFor="target-qubit-select"
+                    className="mb-1 block text-xs text-[var(--vb-muted)]"
+                  >
                     Target Qubit
                   </label>
                   <select
                     id="target-qubit-select"
                     value={targetQubit}
                     onChange={(e) => setTargetQubit(Number(e.target.value))}
-                    className="w-full rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#ff1744]"
+                    className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 font-mono text-xs text-[var(--vb-text)] outline-none focus:border-[var(--vb-accent)]"
                   >
                     {Array.from({ length: numQubits }, (_, i) => (
                       <option key={i} value={i}>
@@ -280,7 +338,7 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                 type="button"
                 onClick={handleAddGate}
                 disabled={isTwoQubitGate && numQubits < 2}
-                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#ff1744]/60 bg-[#1a090e] px-3 py-2 text-xs font-semibold text-[#ff6b81] transition-colors hover:bg-[#ff1744] hover:text-[#050507] disabled:opacity-40"
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add Gate to Circuit</span>
@@ -289,18 +347,18 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
           </section>
 
           {/* Circuit Diagram + Metrics */}
-          <section className="flex flex-col justify-between gap-4 rounded-xl border border-[#22151a] bg-[#0b0b10] p-4 lg:col-span-7">
+          <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-4 lg:col-span-7">
             <div>
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-sm font-semibold text-white">
+                <h2 className="font-display text-sm font-semibold text-[var(--vb-text)]">
                   Quantum Wire Topology
                 </h2>
-                <span className="font-mono text-xs tabular-nums text-[#60a5fa]">
+                <span className="font-mono text-xs tabular-nums text-[var(--vb-accent-text)]">
                   Σ|αᵢ|² = {result.normalizationSum.toFixed(6)}
                 </span>
               </div>
 
-              <div className="mt-3 overflow-x-auto rounded-lg border border-[#1d1720] bg-[#060609] p-3">
+              <div className="mt-3 overflow-x-auto rounded-xl border border-[var(--vb-border)] bg-[var(--vb-code-bg)] p-3">
                 <svg
                   data-testid="quantum-circuit-svg"
                   width={svgWidth}
@@ -317,7 +375,7 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                         <text
                           x={12}
                           y={y + 4}
-                          fill="#98a0b0"
+                          fill="var(--vb-muted)"
                           fontSize="12"
                           fontFamily="JetBrains Mono, monospace"
                         >
@@ -328,7 +386,7 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                           y1={y}
                           x2={svgWidth - 18}
                           y2={y}
-                          stroke="#2b2028"
+                          stroke="var(--vb-border)"
                           strokeWidth="1.5"
                         />
                       </g>
@@ -343,18 +401,39 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                     if (op.gate === 'CNOT' && op.control !== undefined) {
                       return (
                         <g key={op.id}>
-                          <line x1={x} y1={yControl} x2={x} y2={yTarget} stroke="#ff1744" strokeWidth="2" />
-                          <circle cx={x} cy={yControl} r="5.5" fill="#ff1744" />
+                          <line
+                            x1={x}
+                            y1={yControl}
+                            x2={x}
+                            y2={yTarget}
+                            stroke="var(--vb-accent)"
+                            strokeWidth="2"
+                          />
+                          <circle cx={x} cy={yControl} r="5.5" fill="var(--vb-accent)" />
                           <circle
                             cx={x}
                             cy={yTarget}
                             r="13"
-                            fill="#0d0d13"
-                            stroke="#ff1744"
+                            fill="var(--vb-bg)"
+                            stroke="var(--vb-accent)"
                             strokeWidth="2"
                           />
-                          <line x1={x - 7} y1={yTarget} x2={x + 7} y2={yTarget} stroke="#ff1744" strokeWidth="1.8" />
-                          <line x1={x} y1={yTarget - 7} x2={x} y2={yTarget + 7} stroke="#ff1744" strokeWidth="1.8" />
+                          <line
+                            x1={x - 7}
+                            y1={yTarget}
+                            x2={x + 7}
+                            y2={yTarget}
+                            stroke="var(--vb-accent)"
+                            strokeWidth="1.8"
+                          />
+                          <line
+                            x1={x}
+                            y1={yTarget - 7}
+                            x2={x}
+                            y2={yTarget + 7}
+                            stroke="var(--vb-accent)"
+                            strokeWidth="1.8"
+                          />
                         </g>
                       );
                     }
@@ -362,9 +441,16 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                     if (op.gate === 'CZ' && op.control !== undefined) {
                       return (
                         <g key={op.id}>
-                          <line x1={x} y1={yControl} x2={x} y2={yTarget} stroke="#2979ff" strokeWidth="2" />
-                          <circle cx={x} cy={yControl} r="5.5" fill="#2979ff" />
-                          <circle cx={x} cy={yTarget} r="5.5" fill="#2979ff" />
+                          <line
+                            x1={x}
+                            y1={yControl}
+                            x2={x}
+                            y2={yTarget}
+                            stroke="var(--vb-accent2)"
+                            strokeWidth="2"
+                          />
+                          <circle cx={x} cy={yControl} r="5.5" fill="var(--vb-accent2)" />
+                          <circle cx={x} cy={yTarget} r="5.5" fill="var(--vb-accent2)" />
                         </g>
                       );
                     }
@@ -372,18 +458,40 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                     if (op.gate === 'SWAP' && op.control !== undefined) {
                       return (
                         <g key={op.id}>
-                          <line x1={x} y1={yControl} x2={x} y2={yTarget} stroke="#2979ff" strokeWidth="2" />
-                          <text x={x} y={yControl + 5} textAnchor="middle" fill="#60a5fa" fontSize="14" fontFamily="JetBrains Mono">
+                          <line
+                            x1={x}
+                            y1={yControl}
+                            x2={x}
+                            y2={yTarget}
+                            stroke="var(--vb-accent2)"
+                            strokeWidth="2"
+                          />
+                          <text
+                            x={x}
+                            y={yControl + 5}
+                            textAnchor="middle"
+                            fill="var(--vb-accent-text)"
+                            fontSize="14"
+                            fontFamily="JetBrains Mono"
+                          >
                             ×
                           </text>
-                          <text x={x} y={yTarget + 5} textAnchor="middle" fill="#60a5fa" fontSize="14" fontFamily="JetBrains Mono">
+                          <text
+                            x={x}
+                            y={yTarget + 5}
+                            textAnchor="middle"
+                            fill="var(--vb-accent-text)"
+                            fontSize="14"
+                            fontFamily="JetBrains Mono"
+                          >
                             ×
                           </text>
                         </g>
                       );
                     }
 
-                    const shortLabel = op.gate === 'RX_PI2' ? 'RX' : op.gate === 'RY_PI2' ? 'RY' : op.gate;
+                    const shortLabel =
+                      op.gate === 'RX_PI2' ? 'RX' : op.gate === 'RY_PI2' ? 'RY' : op.gate;
                     return (
                       <g key={op.id}>
                         <rect
@@ -391,16 +499,16 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                           y={yTarget - 16}
                           width={36}
                           height={32}
-                          rx={6}
-                          fill="#160a0e"
-                          stroke="#ff1744"
+                          rx={8}
+                          fill="var(--vb-elevated)"
+                          stroke="var(--vb-accent)"
                           strokeWidth="1.5"
                         />
                         <text
                           x={x}
                           y={yTarget + 4}
                           textAnchor="middle"
-                          fill="#ffffff"
+                          fill="var(--vb-text)"
                           fontSize="12"
                           fontWeight="600"
                           fontFamily="JetBrains Mono, monospace"
@@ -422,7 +530,7 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                       type="button"
                       onClick={() => handleRemoveGate(op.id)}
                       aria-label={`Remove step ${i + 1} ${op.gate}`}
-                      className="inline-flex items-center gap-1.5 rounded border border-[#271820] bg-[#0e0e15] px-2 py-1 font-mono text-[11px] text-[#d6dce8] transition-colors hover:border-[#ff1744] hover:text-[#ff6b81]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2.5 py-1 font-mono text-[11px] text-[var(--vb-text)] transition-colors hover:border-[var(--vb-danger)] hover:text-[var(--vb-danger-text)]"
                     >
                       <span>
                         {i + 1}. {op.gate}
@@ -436,22 +544,22 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
             </div>
 
             {/* Key Quantum Metrics */}
-            <div className="grid grid-cols-1 gap-3 border-t border-[#1c1822] pt-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 border-t border-[var(--vb-border-subtle)] pt-4 sm:grid-cols-3">
               <div>
-                <div className="text-[11px] text-[#8d96a8]">Entanglement Entropy S(ρ₀)</div>
+                <div className="text-[11px] text-[var(--vb-muted)]">Entanglement Entropy S(ρ₀)</div>
                 <div
                   data-testid="entanglement-entropy"
-                  className="mt-1 font-mono text-xl font-bold tabular-nums text-[#60a5fa]"
+                  className="mt-1 font-mono text-xl font-bold tabular-nums text-[var(--vb-accent-text)]"
                 >
                   {result.entanglementEntropy.toFixed(4)}
-                  <span className="ml-1 text-xs font-normal text-[#8d96a8]">bit</span>
+                  <span className="ml-1 text-xs font-normal text-[var(--vb-muted)]">bit</span>
                 </div>
               </div>
               <div className="sm:col-span-2">
-                <div className="text-[11px] text-[#8d96a8]">Resulting Dirac Statevector |ψ⟩</div>
+                <div className="text-[11px] text-[var(--vb-muted)]">Resulting Dirac Statevector |ψ⟩</div>
                 <div
                   data-testid="dirac-statevector"
-                  className="mt-1 truncate font-mono text-sm font-medium text-white"
+                  className="mt-1 truncate font-mono text-sm font-medium text-[var(--vb-text)]"
                   title={result.diracNotation}
                 >
                   {result.diracNotation}
@@ -463,8 +571,8 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
 
         {/* Probabilities & Bloch Coordinates */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <section className="rounded-xl border border-[#22151a] bg-[#0b0b10] p-4 lg:col-span-7">
-            <h2 className="font-display text-sm font-semibold text-white">
+          <section className="rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-4 lg:col-span-7">
+            <h2 className="font-display text-sm font-semibold text-[var(--vb-text)]">
               Computational Basis Probabilities
             </h2>
             <div className="mt-3 space-y-2.5">
@@ -472,19 +580,19 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
                 const pct = st.probability * 100;
                 return (
                   <div key={st.basis} className="grid grid-cols-12 items-center gap-2 text-xs">
-                    <div className="col-span-2 font-mono font-semibold text-white">
+                    <div className="col-span-2 font-mono font-semibold text-[var(--vb-text)]">
                       |{st.basis}⟩
                     </div>
-                    <div className="col-span-5 h-2.5 overflow-hidden rounded bg-[#14141e]">
+                    <div className="col-span-5 h-2.5 overflow-hidden rounded-full bg-[var(--vb-elevated)]">
                       <div
-                        className="h-full rounded bg-gradient-to-r from-[#b71c1c] to-[#ff1744] transition-all duration-200"
+                        className="h-full rounded-full bg-[var(--vb-accent)] transition-all duration-200"
                         style={{ width: `${Math.max(pct, pct > 0.01 ? 1.5 : 0)}%` }}
                       />
                     </div>
-                    <div className="col-span-2 text-right font-mono tabular-nums text-[#60a5fa]">
+                    <div className="col-span-2 text-right font-mono tabular-nums text-[var(--vb-accent-text)]">
                       {pct.toFixed(1)}%
                     </div>
-                    <div className="col-span-3 truncate text-right font-mono text-[11px] tabular-nums text-[#98a0b0]">
+                    <div className="col-span-3 truncate text-right font-mono text-[11px] tabular-nums text-[var(--vb-muted)]">
                       {formatComplex(st.amplitude)}
                     </div>
                   </div>
@@ -493,27 +601,27 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
             </div>
           </section>
 
-          <section className="rounded-xl border border-[#22151a] bg-[#0b0b10] p-4 lg:col-span-5">
-            <h2 className="font-display text-sm font-semibold text-white">
+          <section className="rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-4 lg:col-span-5">
+            <h2 className="font-display text-sm font-semibold text-[var(--vb-text)]">
               Reduced Bloch Vectors &amp; Purity
             </h2>
             <div className="mt-3 space-y-3">
               {result.blochVectors.map((bv) => (
                 <div
                   key={bv.qubit}
-                  className="flex items-center justify-between border-b border-[#191620] pb-2.5 last:border-b-0 last:pb-0"
+                  className="flex items-center justify-between border-b border-[var(--vb-border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
                 >
                   <div>
-                    <div className="font-mono text-xs font-semibold text-white">
+                    <div className="font-mono text-xs font-semibold text-[var(--vb-text)]">
                       Qubit q{bv.qubit}
                     </div>
-                    <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#98a0b0]">
+                    <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--vb-muted)]">
                       (x={bv.x.toFixed(2)}, y={bv.y.toFixed(2)}, z={bv.z.toFixed(2)})
                     </div>
                   </div>
                   <div className="text-right font-mono text-[11px] tabular-nums">
-                    <div className="text-[#60a5fa]">Tr(ρ²) = {bv.purity.toFixed(3)}</div>
-                    <div className="text-[#8e96a8]">P(|1⟩) = {(bv.probOne * 100).toFixed(1)}%</div>
+                    <div className="text-[var(--vb-accent-text)]">Tr(ρ²) = {bv.purity.toFixed(3)}</div>
+                    <div className="text-[var(--vb-muted)]">P(|1⟩) = {(bv.probOne * 100).toFixed(1)}%</div>
                   </div>
                 </div>
               ))}
@@ -522,20 +630,20 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
         </div>
 
         {/* Qiskit Export */}
-        <section className="rounded-xl border border-[#22151a] bg-[#0b0b10] p-4">
+        <section className="rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold text-white">
+            <h2 className="font-display text-sm font-semibold text-[var(--vb-text)]">
               Executable Qiskit Python Implementation
             </h2>
             <button
               type="button"
               onClick={handleCopyQiskit}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#281b21] bg-[#0e0e14] px-2.5 py-1 text-xs font-medium text-[#d4dae6] transition-colors hover:border-[#ff1744] hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2.5 py-1 text-xs font-medium text-[var(--vb-text)] transition-colors hover:border-[var(--vb-accent)]"
             >
               {copiedCode ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-[#60a5fa]" />
-                  <span className="text-[#60a5fa]">Copied</span>
+                  <Check className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
+                  <span className="text-[var(--vb-accent-text)]">Copied</span>
                 </>
               ) : (
                 <>
@@ -545,7 +653,7 @@ export const QuantumLabView: React.FC<QuantumLabViewProps> = ({
               )}
             </button>
           </div>
-          <pre className="mt-3 overflow-x-auto rounded-lg border border-[#1a1620] bg-[#060609] p-3.5 font-mono text-xs leading-relaxed text-[#e6ebf5]">
+          <pre className="mt-3 overflow-x-auto rounded-xl border border-[var(--vb-border)] bg-[var(--vb-code-bg)] p-3.5 font-mono text-xs leading-relaxed text-[var(--vb-text)]">
             {result.qiskitCode}
           </pre>
         </section>

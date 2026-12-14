@@ -9,6 +9,23 @@ export interface RagRetrievalMatch {
   score: number;
 }
 
+const SHORT_DOMAIN_TERMS = new Set([
+  'qft',
+  'qpe',
+  'vqe',
+  'qec',
+  'rsa',
+  'aes',
+  'ghz',
+  'epr',
+  '1d',
+  '2d',
+  '3d',
+  't1',
+  't2',
+  'pi',
+]);
+
 const STOP_WORDS = new Set([
   'the',
   'and',
@@ -25,6 +42,9 @@ const STOP_WORDS = new Set([
   'can',
   'you',
   'into',
+  'onto',
+  'over',
+  'under',
   'about',
   'explain',
   'tell',
@@ -33,10 +53,116 @@ const STOP_WORDS = new Set([
   'when',
   'where',
   'which',
+  'whose',
+  'whom',
+  'who',
   'their',
+  'there',
+  'here',
+  'they',
+  'them',
   'have',
   'has',
+  'had',
   'been',
+  'was',
+  'were',
+  'not',
+  'did',
+  'but',
+  'out',
+  'any',
+  'our',
+  'she',
+  'him',
+  'her',
+  'his',
+  'its',
+  'may',
+  'will',
+  'would',
+  'could',
+  'should',
+  'very',
+  'just',
+  'then',
+  'other',
+  'another',
+  'first',
+  'second',
+  'third',
+  'last',
+  'next',
+  'same',
+  'such',
+  'both',
+  'few',
+  'many',
+  'much',
+  'own',
+  'every',
+  'again',
+  'after',
+  'before',
+  'while',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'number',
+  'numbers',
+  'integer',
+  'integers',
+  'odd',
+  'even',
+  'list',
+  'different',
+  'greater',
+  'less',
+  'divided',
+  'remainder',
+  'sum',
+  'product',
+  'difference',
+  'multiple',
+  'smallest',
+  'largest',
+  'equals',
+  'equal',
+  'friend',
+  'friends',
+  'choose',
+  'chose',
+  'chosen',
+  'pick',
+  'picked',
+  'following',
+  'clues',
+  'clue',
+  'also',
+  'only',
+  'always',
+  'never',
+  'all',
+  'some',
+  'each',
+  'between',
+  'than',
+  'most',
+  'more',
+  'positive',
+  'digits',
+  'distinct',
+  'without',
+  'say',
+  'says',
+  'said',
 ]);
 
 export function tokenizeForSearch(text: string): string[] {
@@ -44,7 +170,12 @@ export function tokenizeForSearch(text: string): string[] {
     .toLowerCase()
     .replace(/[^a-z0-9_+|-]/g, ' ')
     .split(/\s+/)
-    .filter((tok) => tok.length >= 2 && !STOP_WORDS.has(tok));
+    .filter(
+      (tok) =>
+        (tok.length >= 3 || SHORT_DOMAIN_TERMS.has(tok)) &&
+        !/^\d+$/.test(tok) &&
+        !STOP_WORDS.has(tok)
+    );
 }
 
 export function chunkDocumentText(text: string, chunkSize = 460, overlap = 80): string[] {
@@ -142,6 +273,8 @@ export function searchKnowledgeBase(
   const scored: RagRetrievalMatch[] = [];
   for (const item of indexed) {
     let score = 0;
+    let matchedTerms = 0;
+    let titleMatches = 0;
     const titleTokens = new Set(tokenizeForSearch(item.doc.title));
 
     for (const term of queryTerms) {
@@ -149,15 +282,20 @@ export function searchKnowledgeBase(
       const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
       const freq = item.termFreq.get(term) ?? 0;
       if (freq > 0) {
+        matchedTerms++;
         const denom = freq + k1 * (1 - b + b * (item.tokens.length / avgLen));
         score += idf * ((freq * (k1 + 1)) / denom);
       }
       if (titleTokens.has(term)) {
+        titleMatches++;
         score += 0.9;
       }
     }
 
-    if (score > 0.25) {
+    const passesBuiltInGate =
+      !item.doc.builtIn || (score >= 2.2 && (matchedTerms >= 2 || titleMatches >= 1));
+    const minThreshold = item.doc.builtIn ? 2.2 : 0.45;
+    if (score >= minThreshold && passesBuiltInGate && (matchedTerms > 0 || titleMatches > 0)) {
       scored.push({
         documentId: item.doc.id,
         documentTitle: item.doc.title,

@@ -1,6 +1,137 @@
-import type { LocalLlmState } from '../types';
+import type { LocalLlmState, OfflineModelChoice } from '../types';
+import type { QuantizationDtype } from './offlineReasoning';
 
-export const BROWSER_LLM_MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
+export interface OfflineModelInfo {
+  choiceId: OfflineModelChoice;
+  hfModelId: string;
+  label: string;
+  shortLabel: string;
+  sizeLabel: string;
+  tierBadge: 'Flagship' | 'Thinking' | 'Reasoning' | 'Pro STEM' | 'Fast' | 'Balanced' | 'Compact';
+  description: string;
+  maxNewTokens: number;
+  supportsThinking?: boolean;
+  preferredWebGpuDtype: QuantizationDtype;
+  preferredWasmDtype: QuantizationDtype;
+}
+
+export const OFFLINE_MODEL_CATALOG: OfflineModelInfo[] = [
+  {
+    choiceId: 'offline-qwen3-4b',
+    hfModelId: 'onnx-community/Qwen3-4B-ONNX',
+    label: 'Qwen3 4B Thinking',
+    shortLabel: 'Qwen3 4B',
+    sizeLabel: '~2.4 GB',
+    tierBadge: 'Flagship',
+    description: 'Strongest 100% free local deep thinking, math, coding & everyday AI (WebGPU)',
+    maxNewTokens: 1280,
+    supportsThinking: true,
+    preferredWebGpuDtype: 'q4f16',
+    preferredWasmDtype: 'q4',
+  },
+  {
+    choiceId: 'offline-qwen3-1.7b',
+    hfModelId: 'onnx-community/Qwen3-1.7B-ONNX',
+    label: 'Qwen3 1.7B Thinking',
+    shortLabel: 'Qwen3 1.7B',
+    sizeLabel: '~1.1 GB',
+    tierBadge: 'Thinking',
+    description: 'Fast step-by-step chain-of-thought reasoning for phones & laptops',
+    maxNewTokens: 1024,
+    supportsThinking: true,
+    preferredWebGpuDtype: 'q4f16',
+    preferredWasmDtype: 'q4',
+  },
+  {
+    choiceId: 'offline-deepseek-r1-1.5b',
+    hfModelId: 'onnx-community/DeepSeek-R1-Distill-Qwen-1.5B-ONNX',
+    label: 'DeepSeek-R1 1.5B Reasoning',
+    shortLabel: 'DeepSeek-R1 1.5B',
+    sizeLabel: '~1.1 GB',
+    tierBadge: 'Reasoning',
+    description: 'Distilled DeepSeek-R1 step-by-step math, logic & coding offline',
+    maxNewTokens: 1024,
+    supportsThinking: true,
+    preferredWebGpuDtype: 'q4f16',
+    preferredWasmDtype: 'q4',
+  },
+  {
+    choiceId: 'offline-gemma3-1b',
+    hfModelId: 'onnx-community/gemma-3-1b-it-ONNX',
+    label: 'Gemma 3 1B Fast',
+    shortLabel: 'Gemma 3 1B',
+    sizeLabel: '~700 MB',
+    tierBadge: 'Fast',
+    description: 'Google open-weight model from Gemini research for crisp everyday offline chat',
+    maxNewTokens: 512,
+    supportsThinking: false,
+    preferredWebGpuDtype: 'q4',
+    preferredWasmDtype: 'q4',
+  },
+  {
+    choiceId: 'offline-phi4-mini',
+    hfModelId: 'onnx-community/Phi-4-mini-instruct-ONNX-GQA',
+    label: 'Phi-4 Mini 3.8B Pro',
+    shortLabel: 'Phi-4 Mini 3.8B',
+    sizeLabel: '~2.2 GB',
+    tierBadge: 'Pro STEM',
+    description: 'Microsoft 3.8B local model for complex logic, STEM & coding (WebGPU)',
+    maxNewTokens: 768,
+    supportsThinking: false,
+    preferredWebGpuDtype: 'q4f16',
+    preferredWasmDtype: 'q4',
+  },
+  {
+    choiceId: 'offline-qwen-1.5b',
+    hfModelId: 'onnx-community/Qwen2.5-1.5B-Instruct',
+    label: 'Qwen 2.5 1.5B Instruct',
+    shortLabel: 'Qwen 2.5 1.5B',
+    sizeLabel: '~950 MB',
+    tierBadge: 'Balanced',
+    description: 'Reliable offline math, coding & multi-step problem solving',
+    maxNewTokens: 512,
+    supportsThinking: false,
+    preferredWebGpuDtype: 'q4',
+    preferredWasmDtype: 'q4',
+  },
+  {
+    choiceId: 'offline-qwen-0.5b',
+    hfModelId: 'onnx-community/Qwen2.5-0.5B-Instruct',
+    label: 'Qwen 2.5 0.5B Compact',
+    shortLabel: 'Qwen 2.5 0.5B',
+    sizeLabel: '~350 MB',
+    tierBadge: 'Compact',
+    description: 'Ultra-lightweight on-device chat for low-RAM phones & instant cache',
+    maxNewTokens: 448,
+    supportsThinking: false,
+    preferredWebGpuDtype: 'q4',
+    preferredWasmDtype: 'q4',
+  },
+  {
+    choiceId: 'offline-smollm2-1.7b',
+    hfModelId: 'HuggingFaceTB/SmolLM2-1.7B-Instruct',
+    label: 'SmolLM2 1.7B Writer',
+    shortLabel: 'SmolLM2 1.7B',
+    sizeLabel: '~1.0 GB',
+    tierBadge: 'Balanced',
+    description: 'Clean offline writing, summaries & general knowledge',
+    maxNewTokens: 512,
+    supportsThinking: false,
+    preferredWebGpuDtype: 'q4',
+    preferredWasmDtype: 'q4',
+  },
+];
+
+export const DEFAULT_OFFLINE_CHOICE: OfflineModelChoice = 'offline-qwen3-1.7b';
+export const BROWSER_LLM_MODEL_ID = getOfflineModelInfo(DEFAULT_OFFLINE_CHOICE).hfModelId;
+
+export function getOfflineModelInfo(choiceOrHfId: string): OfflineModelInfo {
+  return (
+    OFFLINE_MODEL_CATALOG.find(
+      (m) => m.choiceId === choiceOrHfId || m.hfModelId === choiceOrHfId
+    ) ?? OFFLINE_MODEL_CATALOG[0]
+  );
+}
 
 export interface LocalLlmMessage {
   role: 'system' | 'user' | 'assistant';
@@ -22,7 +153,7 @@ class BrowserLlmClient {
     status: 'idle',
     backend: null,
     progress: 0,
-    statusText: 'Not loaded (~350 MB one-time browser cache)',
+    statusText: 'Not loaded (one-time browser cache)',
     modelId: BROWSER_LLM_MODEL_ID,
   };
   private listeners = new Set<StateListener>();
@@ -72,14 +203,14 @@ class BrowserLlmClient {
         });
       } else if (data.type === 'ready') {
         const backend = (data.backend as 'webgpu' | 'wasm') ?? 'wasm';
+        const resolvedModelId = String(data.modelId || this.state.modelId);
+        const info = getOfflineModelInfo(resolvedModelId);
         this.setState({
           status: 'ready',
           backend,
+          modelId: resolvedModelId,
           progress: 100,
-          statusText:
-            backend === 'webgpu'
-              ? 'Qwen2.5-0.5B Neural Ready (WebGPU)'
-              : 'Qwen2.5-0.5B Neural Ready (Wasm CPU)',
+          statusText: `${info.shortLabel} Ready (${backend === 'webgpu' ? 'WebGPU' : 'Wasm'})`,
           error: undefined,
         });
       } else if (data.type === 'unloaded') {
@@ -110,13 +241,11 @@ class BrowserLlmClient {
         const p = this.pending;
         this.pending = null;
         const backend = (data.backend as 'webgpu' | 'wasm') ?? this.state.backend ?? 'wasm';
+        const info = getOfflineModelInfo(this.state.modelId);
         this.setState({
           status: 'ready',
           backend,
-          statusText:
-            backend === 'webgpu'
-              ? 'Qwen2.5-0.5B Neural Ready (WebGPU)'
-              : 'Qwen2.5-0.5B Neural Ready (Wasm CPU)',
+          statusText: `${info.shortLabel} Ready (${backend === 'webgpu' ? 'WebGPU' : 'Wasm'})`,
         });
         p.resolve({
           text: String(data.text || ''),
@@ -137,6 +266,14 @@ class BrowserLlmClient {
 
     worker.addEventListener('error', (err) => {
       const errMsg = err.message || 'Web Worker error while running local neural model.';
+      if (this.worker === worker) {
+        try {
+          worker.terminate();
+        } catch {
+          // ignore termination error
+        }
+        this.worker = null;
+      }
       this.setState({
         status: 'error',
         statusText: errMsg,
@@ -153,17 +290,29 @@ class BrowserLlmClient {
     return worker;
   }
 
-  loadModel(): void {
-    if (this.state.status === 'downloading' || this.state.status === 'ready') return;
+  loadModel(choiceOrHfId?: string): void {
+    const info = getOfflineModelInfo(choiceOrHfId ?? this.state.modelId);
+    if (
+      this.state.status === 'downloading' ||
+      (this.state.status === 'ready' && this.state.modelId === info.hfModelId)
+    ) {
+      return;
+    }
     try {
       const worker = this.ensureWorker();
       this.setState({
         status: 'downloading',
+        modelId: info.hfModelId,
         progress: 1,
-        statusText: 'Starting 100% free Qwen2.5-0.5B download...',
+        statusText: `Loading ${info.shortLabel} (${info.sizeLabel})...`,
         error: undefined,
       });
-      worker.postMessage({ type: 'load', modelId: BROWSER_LLM_MODEL_ID });
+      worker.postMessage({
+        type: 'load',
+        modelId: info.hfModelId,
+        preferredWebGpuDtype: info.preferredWebGpuDtype,
+        preferredWasmDtype: info.preferredWasmDtype,
+      });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Unable to start local model worker.';
       this.setState({
@@ -172,6 +321,25 @@ class BrowserLlmClient {
         error: errMsg,
       });
     }
+  }
+
+  loadModelAndWait(choiceOrHfId?: string): Promise<LocalLlmState> {
+    const info = getOfflineModelInfo(choiceOrHfId ?? this.state.modelId);
+    if (this.state.status === 'ready' && this.state.modelId === info.hfModelId) {
+      return Promise.resolve(this.state);
+    }
+    return new Promise((resolve, reject) => {
+      const unsubscribe = this.subscribe((next) => {
+        if (next.status === 'ready' && next.modelId === info.hfModelId) {
+          unsubscribe();
+          resolve(next);
+        } else if (next.status === 'error') {
+          unsubscribe();
+          reject(new Error(next.error || 'Failed to load local neural model.'));
+        }
+      });
+      this.loadModel(info.choiceId);
+    });
   }
 
   unloadModel(): void {
@@ -187,10 +355,12 @@ class BrowserLlmClient {
   generateStream(
     messages: LocalLlmMessage[],
     onDelta: (chunk: string) => void,
-    maxNewTokens = 384
+    maxNewTokens?: number
   ): Promise<{ text: string; backend: 'webgpu' | 'wasm'; durationMs: number }> {
     const worker = this.ensureWorker();
     const requestId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const info = getOfflineModelInfo(this.state.modelId);
+    const resolvedMaxTokens = maxNewTokens ?? info.maxNewTokens;
 
     if (this.pending) {
       this.stopGeneration();
@@ -212,7 +382,7 @@ class BrowserLlmClient {
         type: 'generate',
         requestId,
         messages,
-        maxNewTokens,
+        maxNewTokens: resolvedMaxTokens,
       });
     });
   }

@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   analyzeMatrix,
+  analyzePropositionalLogic,
+  computeBayesTheorem,
   computeCombination,
   computeDefiniteIntegral,
   computeDeterminant,
   computeFactorial,
   computeGcdLcm,
   computeMatrixInverse,
+  computeModularPow,
   computeNumericalDerivative,
   computePermutation,
   evaluateMathExpression,
@@ -90,4 +93,24 @@ test('QALR deterministic solvers handle quadratics, number series, combinatorics
   assert.equal(gl.gcd, 6);
   assert.equal(gl.lcm, 144);
   assert.deepEqual(factorizeInteger(360), [2, 2, 2, 3, 3, 5]);
+});
+
+test('Propositional logic, Bayes theorem, and modular exponentiation verifiers are exact', () => {
+  const contrapositive = analyzePropositionalLogic('(P -> Q) <-> (~Q -> ~P)');
+  assert.equal(contrapositive.classification, 'tautology');
+  assert.equal(contrapositive.trueRows, 4);
+
+  const deMorgan = analyzePropositionalLogic('~(P & Q)', '(~P) | (~Q)');
+  assert.equal(deMorgan.isEquivalent, true);
+  assert.equal(deMorgan.counterexample, null);
+
+  const invalid = analyzePropositionalLogic('P -> Q', 'Q -> P');
+  assert.equal(invalid.isEquivalent, false);
+  assert.ok(invalid.counterexample !== null);
+
+  const bayes = computeBayesTheorem(0.01, 0.99, 0.05);
+  assert.ok(Math.abs(bayes.posteriorAGivenB - 0.16666667) < 1e-6);
+
+  assert.equal(computeModularPow(7, 4, 15), '1');
+  assert.equal(computeModularPow(2, 10, 1000), '24');
 });

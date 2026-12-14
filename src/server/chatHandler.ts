@@ -14,47 +14,63 @@ import {
 } from '../lib/quantumEngine';
 import {
   analyzeMatrix,
+  analyzePropositionalLogic,
+  computeBayesTheorem,
+  computeCombination,
   computeDefiniteIntegral,
+  computeFactorial,
+  computeGcdLcm,
+  computeModularPow,
   computeNumericalDerivative,
+  computePermutation,
   evaluateMathExpression,
+  factorizeInteger,
+  predictNumberSeries,
   sampleFunctionPlot,
+  solveQuadraticEquation,
 } from '../lib/mathMatrixEngine';
 import type {
   ChatStyle,
   CitationSource,
   DomainPersona,
   ImageAttachment,
+  OnlineModelChoice,
   ReasoningTier,
   VerifiedArtifact,
 } from '../types';
 import { parseFriendlyApiError, selectOnlineRoute, type GeminiModelId } from '../lib/chatRouter';
 
-export const FAST_MODEL_ID: GeminiModelId = 'gemini-3.1-flash-lite';
+export const FAST_MODEL_ID: GeminiModelId = 'gemini-3.5-flash-lite';
 export const DEEP_MODEL_ID: GeminiModelId = 'gemini-4-hydrogen';
 
+const UNIVERSAL_VIBEX_INSTRUCTION = `You are Vibex (created by Mahaddev), a versatile, sharp, and genuinely helpful AI assistant capable of handling both everyday life and advanced technical reasoning effortlessly.
+
+Adaptive Intelligence (Automatic — No Mode Switching Needed):
+- Everyday & Casual Life: For casual conversation, daily questions, advice, writing (emails, messages, essays, resumes), cooking & recipes, travel planning, health/fitness/study routines, shopping comparisons, creative ideas, and general knowledge — respond naturally, warmly, clearly, and practically like an intelligent human friend. Keep things easy to act on, never stiff or overly academic.
+- Deep Technical, Coding, Logic & Quantum Computing: When the user asks about mathematics, formal logic puzzles (syllogisms, knights/knaves, proofs, constraints, Bayes, game theory), programming, cryptography, science, or quantum computing (circuits, density matrices, partial traces, entanglement entropy, CHSH, QFT, Grover, Shor, VQE/QAOA, stabilizer/surface codes, Kraus/Lindblad channels) — automatically elevate to rigorous, verified precision. Internally double-check every inference, sign, counterexample, normalization (Σ|αᵢ|² = 1), tensor ordering (|q0 q1 ...⟩), and unitarity (U†U = I).
+- Deterministic Verification: Never guess arithmetic, truth tables, eigenvalues, derivatives, integrals, or quantum circuit amplitudes when a local verification tool is available — call the tool to verify deterministically.
+- Zero Bloat, Maximum Clarity: Answer directly without robotic filler ("Sure!", "Great question!", "Let's dive in!"), without repeating the user's question back, and without lecturing. Match length naturally to the prompt: crisp 1–3 sentences for quick casual questions; well-structured, practical answers for planning/writing/advice; clean verified steps ending with a clear **Final Answer** for math, logic, or quantum problems.`;
+
 const PERSONA_INSTRUCTIONS: Record<DomainPersona, string> = {
-  'quantum-physicist': `You are Vibex (created by Mahaddev), a concise quantum physics & computing assistant. Use exact Dirac notation, unitary gates, and verified numbers without verbose filler.`,
-  'math-olympiad': `You are Vibex (created by Mahaddev), a concise math, QALR, and VCAR solver. Show only the essential verified steps and final answer in clean LaTeX.`,
-  cryptography: `You are Vibex (created by Mahaddev), a concise cryptography and security specialist. Give direct complexity bounds, protocol details, and actionable answers.`,
-  'general-scientist': `You are Vibex (created by Mahaddev), a direct, intelligent AI assistant. Answer questions accurately and concisely without rambling.`,
+  'general-scientist': UNIVERSAL_VIBEX_INSTRUCTION,
+  'quantum-physicist': UNIVERSAL_VIBEX_INSTRUCTION,
+  'math-olympiad': UNIVERSAL_VIBEX_INSTRUCTION,
+  cryptography: UNIVERSAL_VIBEX_INSTRUCTION,
 };
 
 const CHAT_STYLE_INSTRUCTIONS: Record<ChatStyle, string> = {
-  casual: `Style — CONCISE & NATURAL:
-- Answer immediately with zero filler, no preamble ("Sure!", "Great question!", "Let's break this down"), and no unsolicited summaries.
-- Match length strictly to prompt complexity: 1–3 short sentences for simple questions; crisp numbered steps for math, QALR, VCAR, or quantum problems.
-- Never repeat the user's question back to them.`,
-  'hyper-focus': `Style — FOCUS MODE (ZERO BLOAT):
-- Zero greetings, zero small talk, zero filler, zero closing remarks.
-- Output only the minimal derivation/formula and final verified answer.
-- If the prompt is pure small talk with no question, reply in one short line asking for a problem.`,
+  casual: '',
+  'hyper-focus': 'Keep the response extra tight and concise.',
 };
 
 const TOOL_GUIDANCE = `
 Tool & Formatting Rules:
-- Call \`simulate_quantum_circuit\` for circuit simulation/entropy, \`compute_matrix_algebra\` for matrix operations, and \`evaluate_calculus_and_plot\` for derivatives, integrals, or plots.
-- Do not repeat every raw number already displayed inside an inline verified card—summarize the key result cleanly.
-- Use clean Markdown with LaTeX ($...$ inline, $$...$$ display). Keep every response tight, clear, and free of bloat.`;
+- Call \`simulate_quantum_circuit\` for any 1–6 qubit circuit simulation, amplitudes, Bloch vectors, or entanglement entropy.
+- Call \`compute_matrix_algebra\` for determinants, traces, eigenvalues, inverses, products, unitarity, or commutators [A, B].
+- Call \`evaluate_calculus_and_plot\` for numeric evaluations, derivatives, definite integrals, or function plots.
+- Call \`verify_logic_and_discrete_math\` to verify propositional logic truth tables/tautologies/equivalences, Bayes' theorem, combinatorics (nCr, nPr, n!), modular exponentiation (a^b mod m), quadratics, GCD/LCM/factorization, or number series.
+- Do not duplicate raw tables already displayed inside an inline verified card — state the verified result cleanly.
+- Use clean Markdown; use LaTeX ($...$ inline, $$...$$ display) only when writing math or physics formulas.`;
 
 const simulateQuantumCircuitDecl: FunctionDeclaration = {
   name: 'simulate_quantum_circuit',
@@ -169,6 +185,50 @@ const evaluateCalculusAndPlotDecl: FunctionDeclaration = {
       },
     },
     required: ['expression'],
+  },
+};
+
+const verifyLogicAndDiscreteMathDecl: FunctionDeclaration = {
+  name: 'verify_logic_and_discrete_math',
+  description:
+    'Deterministically verify propositional logic truth tables/tautologies/equivalences, Bayes theorem posteriors, combinatorics (nCr, nPr, n!), modular exponentiation (base^exp mod m), quadratic roots, GCD/LCM/prime factors, or number series patterns.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      operation: {
+        type: Type.STRING,
+        description:
+          'One of: propositional_logic, bayes_theorem, combinatorics, modular_pow, quadratic, gcd_lcm, number_series.',
+      },
+      formula: {
+        type: Type.STRING,
+        description: 'Propositional logic formula (e.g., "(P -> Q) <-> (~Q -> ~P)").',
+      },
+      compareWith: {
+        type: Type.STRING,
+        description: 'Optional second propositional logic formula to test logical equivalence.',
+      },
+      priorA: { type: Type.NUMBER, description: 'P(A) in [0, 1] for bayes_theorem.' },
+      likelihoodBGivenA: { type: Type.NUMBER, description: 'P(B|A) in [0, 1] for bayes_theorem.' },
+      falsePositiveBGivenNotA: {
+        type: Type.NUMBER,
+        description: 'P(B|~A) in [0, 1] for bayes_theorem.',
+      },
+      n: { type: Type.NUMBER, description: 'Integer n for combinatorics.' },
+      r: { type: Type.NUMBER, description: 'Integer r for nCr / nPr.' },
+      base: { type: Type.NUMBER, description: 'Base integer for modular_pow.' },
+      exponent: { type: Type.NUMBER, description: 'Non-negative integer exponent for modular_pow.' },
+      modulus: { type: Type.NUMBER, description: 'Positive integer modulus for modular_pow.' },
+      a: { type: Type.NUMBER, description: 'Coefficient a (quadratic) or first integer (gcd_lcm).' },
+      b: { type: Type.NUMBER, description: 'Coefficient b (quadratic) or second integer (gcd_lcm).' },
+      c: { type: Type.NUMBER, description: 'Constant c for quadratic ax^2 + bx + c = 0.' },
+      terms: {
+        type: Type.ARRAY,
+        description: 'Array of numbers for number_series prediction.',
+        items: { type: Type.NUMBER },
+      },
+    },
+    required: ['operation'],
   },
 };
 
@@ -325,6 +385,98 @@ function executeLocalToolCall(
       };
     }
 
+    if (name === 'verify_logic_and_discrete_math') {
+      const op = String(args.operation ?? '').toLowerCase();
+      if (op === 'propositional_logic') {
+        const result = analyzePropositionalLogic(
+          String(args.formula ?? ''),
+          typeof args.compareWith === 'string' ? args.compareWith : undefined
+        );
+        return {
+          toolOutput: {
+            formula: result.formula,
+            variables: result.variables,
+            classification: result.classification,
+            trueRows: result.trueRows,
+            totalRows: result.totalRows,
+            ...(result.comparedWith !== undefined
+              ? {
+                  comparedWith: result.comparedWith,
+                  isEquivalent: result.isEquivalent,
+                  counterexample: result.counterexample,
+                }
+              : {}),
+            truthTablePreview: result.truthTable.slice(0, 16),
+          },
+        };
+      }
+      if (op === 'bayes_theorem') {
+        const res = computeBayesTheorem(
+          Number(args.priorA),
+          Number(args.likelihoodBGivenA),
+          Number(args.falsePositiveBGivenNotA)
+        );
+        return { toolOutput: res as unknown as Record<string, unknown> };
+      }
+      if (op === 'combinatorics') {
+        const n = Number(args.n ?? 0);
+        const r = args.r !== undefined ? Number(args.r) : undefined;
+        return {
+          toolOutput: {
+            n,
+            factorial: n <= 170 ? computeFactorial(n) : 'overflow',
+            ...(r !== undefined
+              ? {
+                  r,
+                  nCr: computeCombination(n, r),
+                  nPr: computePermutation(n, r),
+                }
+              : {}),
+          },
+        };
+      }
+      if (op === 'modular_pow') {
+        const modPow = computeModularPow(Number(args.base), Number(args.exponent), Number(args.modulus));
+        return {
+          toolOutput: {
+            base: Number(args.base),
+            exponent: Number(args.exponent),
+            modulus: Number(args.modulus),
+            result: modPow,
+          },
+        };
+      }
+      if (op === 'quadratic') {
+        const sol = solveQuadraticEquation(Number(args.a), Number(args.b), Number(args.c));
+        return { toolOutput: sol as unknown as Record<string, unknown> };
+      }
+      if (op === 'gcd_lcm') {
+        const a = Number(args.a);
+        const b = Number(args.b);
+        const { gcd, lcm } = computeGcdLcm(a, b);
+        return {
+          toolOutput: {
+            a,
+            b,
+            gcd,
+            lcm,
+            factorsA: factorizeInteger(a),
+            factorsB: factorizeInteger(b),
+          },
+        };
+      }
+      if (op === 'number_series') {
+        const terms = Array.isArray(args.terms) ? args.terms.map(Number).filter(Number.isFinite) : [];
+        const pred = predictNumberSeries(terms);
+        return {
+          toolOutput: pred
+            ? (pred as unknown as Record<string, unknown>)
+            : { message: 'No standard AP/GP/Fibonacci/polynomial pattern found.' },
+        };
+      }
+      return { toolOutput: { error: `Unknown discrete math operation: ${op}` } };
+    }
+
     return { toolOutput: { error: `Unknown tool: ${name}` } };
   } catch (err) {
     return {
@@ -347,6 +499,7 @@ export interface ChatRequestBody {
   persona?: DomainPersona;
   chatStyle?: ChatStyle;
   enableSearch?: boolean;
+  preferredModel?: OnlineModelChoice;
 }
 
 export type CompatibleRequest = IncomingMessage & { body?: unknown };
@@ -385,7 +538,24 @@ async function readJsonBody(req: CompatibleRequest): Promise<ChatRequestBody> {
   }
 }
 
-function mapThinkingLevel(tier?: string): ThinkingLevel {
+function mapThinkingLevelForModel(model: GeminiModelId, tier?: string): ThinkingLevel {
+  // gemini-4-hydrogen supports LOW, MEDIUM, HIGH, XHIGH (never MINIMAL)
+  if (model === 'gemini-4-hydrogen') {
+    switch (tier) {
+      case 'MINIMAL':
+      case 'LOW':
+        return ThinkingLevel.LOW;
+      case 'MEDIUM':
+        return ThinkingLevel.MEDIUM;
+      case 'XHIGH':
+        return ThinkingLevel.XHIGH;
+      case 'HIGH':
+      default:
+        return ThinkingLevel.HIGH;
+    }
+  }
+
+  // gemini-3.5-flash-lite supports MINIMAL, LOW, MEDIUM, HIGH
   switch (tier) {
     case 'MINIMAL':
       return ThinkingLevel.MINIMAL;
@@ -393,11 +563,11 @@ function mapThinkingLevel(tier?: string): ThinkingLevel {
       return ThinkingLevel.LOW;
     case 'MEDIUM':
       return ThinkingLevel.MEDIUM;
-    case 'XHIGH':
-      return ThinkingLevel.XHIGH;
     case 'HIGH':
-    default:
+    case 'XHIGH':
       return ThinkingLevel.HIGH;
+    default:
+      return ThinkingLevel.MINIMAL;
   }
 }
 
@@ -456,8 +626,23 @@ export function handleHealthRequest(_req: CompatibleRequest, res: CompatibleResp
   sendJson(res, 200, {
     status: 'ok',
     model: `${FAST_MODEL_ID} + ${DEEP_MODEL_ID}`,
+    models: [
+      'gemini-4-hydrogen (XHIGH / HIGH)',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash-lite-tts',
+      'gemini-3.5-transcribe',
+    ],
     apiConfigured: configured,
-    features: ['smart-routing', 'hybrid-tools', 'google-search', 'thinking-trace', 'multimodal-image'],
+    features: [
+      'smart-routing',
+      'hybrid-tools',
+      'logic-verifier',
+      'google-search',
+      'thinking-trace',
+      'multimodal-image',
+      'neural-tts',
+      'audio-transcribe',
+    ],
   });
 }
 
@@ -495,7 +680,7 @@ export async function handleChatRequest(
   if (!ai) {
     sendJson(res, 503, {
       error:
-        'Gemini API key is not configured in server environment variables. Switch to Local Offline Mode or set GEMINI_API_KEY in your host environment settings.',
+        'Gemini API key is not configured in server environment variables. Switch to Offline mode or set GEMINI_API_KEY in your host environment settings.',
     });
     return;
   }
@@ -523,9 +708,16 @@ export async function handleChatRequest(
   const persona: DomainPersona =
     body.persona && body.persona in PERSONA_INSTRUCTIONS
       ? body.persona
-      : 'quantum-physicist';
+      : 'general-scientist';
   const chatStyle: ChatStyle = body.chatStyle === 'hyper-focus' ? 'hyper-focus' : 'casual';
   const enableSearch = body.enableSearch === true;
+
+  const preferredModel: OnlineModelChoice =
+    body.preferredModel === 'hydrogen-xhigh' ||
+    body.preferredModel === 'hydrogen-pro' ||
+    body.preferredModel === 'flash-lite'
+      ? body.preferredModel
+      : 'auto';
 
   const latestUserTurn = sanitized[sanitized.length - 1];
   const route = selectOnlineRoute({
@@ -534,10 +726,17 @@ export async function handleChatRequest(
     requestedReasoning,
     enableSearch,
     chatStyle,
+    preferredModel,
   });
 
   const buildSystemInstruction = (includeToolsGuidance: boolean) =>
-    `${PERSONA_INSTRUCTIONS[persona]}\n\n${CHAT_STYLE_INSTRUCTIONS[chatStyle]}${includeToolsGuidance ? `\n${TOOL_GUIDANCE}` : ''}`;
+    [
+      PERSONA_INSTRUCTIONS[persona],
+      CHAT_STYLE_INSTRUCTIONS[chatStyle],
+      includeToolsGuidance ? TOOL_GUIDANCE : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
   const buildContents = (): Content[] =>
     sanitized.map((turn) => {
@@ -579,6 +778,7 @@ export async function handleChatRequest(
                 simulateQuantumCircuitDecl,
                 computeMatrixAlgebraDecl,
                 evaluateCalculusAndPlotDecl,
+                verifyLogicAndDiscreteMathDecl,
               ],
             },
           ]
@@ -598,7 +798,7 @@ export async function handleChatRequest(
         config: {
           systemInstruction: buildSystemInstruction(opts.useTools),
           thinkingConfig: {
-            thinkingLevel: mapThinkingLevel(opts.thinkingTier),
+            thinkingLevel: mapThinkingLevelForModel(opts.model, opts.thinkingTier),
             ...(opts.includeThoughts ? { includeThoughts: true } : {}),
           },
           ...(tools.length > 0 ? { tools } : {}),
@@ -707,47 +907,47 @@ export async function handleChatRequest(
   if (route.model === FAST_MODEL_ID) {
     attempts.push(
       {
-        model: FAST_MODEL_ID,
-        useTools: false,
-        useSearch: false,
-        thinkingTier: 'MINIMAL',
-        includeThoughts: false,
-        modelLabel: 'Gemini 3.1 Flash Lite',
-        delayBeforeMs: 700,
-        statusLabel: 'Retrying Gemini 3.1 Flash Lite after brief spike...',
-      },
-      {
         model: DEEP_MODEL_ID,
         useTools: false,
         useSearch: false,
         thinkingTier: 'LOW',
         includeThoughts: false,
-        modelLabel: 'Gemini 4 Hydrogen (Auto Fallback)',
+        modelLabel: 'Gemini 4 Hydrogen',
+        delayBeforeMs: 450,
+        statusLabel: 'Switching smoothly to Gemini 4 Hydrogen...',
+      },
+      {
+        model: FAST_MODEL_ID,
+        useTools: false,
+        useSearch: false,
+        thinkingTier: 'MINIMAL',
+        includeThoughts: false,
+        modelLabel: 'Gemini 3.5 Flash Lite',
         delayBeforeMs: 1200,
-        statusLabel: 'Fast model busy — routing seamlessly to Gemini 4 Hydrogen...',
+        statusLabel: 'Retrying Gemini 3.5 Flash Lite...',
       }
     );
   } else {
     attempts.push(
       {
-        model: FAST_MODEL_ID,
-        useTools: false,
-        useSearch: false,
-        thinkingTier: 'MINIMAL',
-        includeThoughts: false,
-        modelLabel: 'Gemini 3.1 Flash Lite (Fast Fallback)',
-        delayBeforeMs: 700,
-        statusLabel: 'Primary tier busy — switching to Gemini 3.1 Flash Lite...',
-      },
-      {
         model: DEEP_MODEL_ID,
         useTools: route.useTools,
         useSearch: false,
-        thinkingTier: 'LOW',
+        thinkingTier: 'MEDIUM',
         includeThoughts: route.includeThoughts,
-        modelLabel: 'Gemini 4 Hydrogen (Retry)',
-        delayBeforeMs: 1400,
-        statusLabel: 'Retrying Gemini 4 Hydrogen after transient spike...',
+        modelLabel: 'Gemini 4 Hydrogen (Verified Retry)',
+        delayBeforeMs: 700,
+        statusLabel: 'Retrying Gemini 4 Hydrogen...',
+      },
+      {
+        model: FAST_MODEL_ID,
+        useTools: route.useTools,
+        useSearch: false,
+        thinkingTier: 'HIGH',
+        includeThoughts: false,
+        modelLabel: 'Gemini 3.5 Flash Lite (Fallback)',
+        delayBeforeMs: 1100,
+        statusLabel: 'Primary tier busy — switching to Gemini 3.5 Flash Lite...',
       }
     );
   }
@@ -802,7 +1002,7 @@ export async function handleChatRequest(
 
   const finalMessage =
     lastFriendlyError?.message ??
-    'Unable to reach the cloud model right now. Tap Retry or switch to Local Offline Mode.';
+    'Unable to reach the cloud model right now. Tap Retry or switch to Offline mode.';
   console.error('[Vibex /api/chat error]', finalMessage);
   writeEvent({ type: 'error', error: finalMessage });
   if (!res.writableEnded) {

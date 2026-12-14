@@ -1,28 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  MessageSquare,
   Atom,
-  Shield,
-  Smartphone,
-  Plus,
-  Trash2,
-  Lock,
+  BookOpen,
   Menu,
-  X,
-  Search,
-  Save,
-  Check,
-  Database,
-  LogIn,
-  LogOut,
-  Cloud,
-  WifiOff,
-  Sun,
+  MessageSquare,
   Moon,
   Palette,
+  Smartphone,
+  SquarePen,
+  Sun,
+  WifiOff,
+  X,
 } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, signInWithGoogle, signOutUser } from './firebase';
+import {
+  auth,
+  completePendingGoogleRedirect,
+  formatFirebaseAuthError,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
 import {
   deleteCloudRagDoc,
   deleteCloudSession,
@@ -44,15 +41,30 @@ import type {
   ImageAttachment,
   KnowledgeDocument,
   LocalLlmState,
+  ModelChoice,
+  OfflineModelChoice,
+  OnlineModelChoice,
   ReasoningTier,
   SecuritySettings,
   VerifiedArtifact,
   WorkspaceView,
 } from './types';
 import { solveQuantumQueryLocally, type QuantumGateOp } from './lib/quantumEngine';
+import { solveConstraintPuzzle } from './lib/constraintPuzzleSolver';
 import { BUILTIN_KNOWLEDGE_PACKS, chunkDocumentText, searchKnowledgeBase } from './lib/localRagEngine';
-import { browserLlmClient, type LocalLlmMessage } from './lib/browserLlmClient';
+import {
+  browserLlmClient,
+  DEFAULT_OFFLINE_CHOICE,
+  getOfflineModelInfo,
+  type LocalLlmMessage,
+} from './lib/browserLlmClient';
+import {
+  resolveAutoFallbackOfflineModel,
+  shouldAutoFallbackToOffline,
+  splitThinkingStream,
+} from './lib/offlineReasoning';
 import { parseFriendlyApiError } from './lib/chatRouter';
+import { streamOnlineChat } from './lib/chatStreamClient';
 import {
   DEFAULT_ANDROID_BUILD_CONFIG,
   type AndroidBuildConfig,
@@ -80,9 +92,9 @@ import { SecurityVaultView } from './components/SecurityVaultView';
 import { AndroidApkStudioView } from './components/AndroidApkStudioView';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { MahaddevWatermark } from './components/MahaddevWatermark';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { PhoneAccessHubModal, type PhoneHubTab } from './components/PhoneAccessHubModal';
 import { ThemePickerModal } from './components/ThemePickerModal';
+import { AppSidebar, type WorkspaceNavItem } from './components/AppSidebar';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   DEFAULT_CUSTOM_THEME,
@@ -104,6 +116,19 @@ import {
 
 const SETTINGS_KEY = 'vibex_security_settings_v1';
 const PASSCODE_FLAG_KEY = 'vibex_passcode_enabled_v1';
+const PREFERRED_OFFLINE_MODEL_KEY = 'vibex_preferred_offline_model_v1';
+
+function loadPreferredOfflineChoice(): OfflineModelChoice {
+  try {
+    const saved = localStorage.getItem(PREFERRED_OFFLINE_MODEL_KEY);
+    if (saved && saved.startsWith('offline-')) {
+      return getOfflineModelInfo(saved).choiceId;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_OFFLINE_CHOICE;
+}
 
 const DEFAULT_SETTINGS: SecuritySettings = {
   airGappedEnforced: false,
@@ -116,7 +141,7 @@ function createEmptySession(): ChatSession {
   const now = Date.now();
   return {
     id: `sess-${now}-${Math.random().toString(36).slice(2, 7)}`,
-    title: 'New Quantum Session',
+    title: 'New chat',
     createdAt: now,
     updatedAt: now,
     messages: [],
@@ -126,17 +151,45 @@ function createEmptySession(): ChatSession {
 function loadInitialSettings(): SecuritySettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
 
+function mergeByUpdatedAt<T extends { id: string; updatedAt: number }>(
+  localItems: T[],
+  cloudItems: T[],
+  keepLocalPredicate?: (item: T) => boolean
+): T[] {
+  const merged = new Map<string, T>();
+  for (const item of localItems) {
+    if (!keepLocalPredicate || keepLocalPredicate(item)) {
+      merged.set(item.id, item);
+    }
+  }
+  for (const item of cloudItems) {
+    const existing = merged.get(item.id);
+    if (!existing || item.updatedAt >= existing.updatedAt) {
+      merged.set(item.id, item);
+    }
+  }
+  return Array.from(merged.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+const MOBILE_NAV_ITEMS: WorkspaceNavItem[] = [
+  { id: 'chat', label: 'Chat', shortLabel: 'Chat', icon: <MessageSquare className="h-4 w-4" /> },
+  { id: 'quantum-lab', label: 'Quantum Lab', shortLabel: 'Lab', icon: <Atom className="h-4 w-4" /> },
+  { id: 'security', label: 'Library', shortLabel: 'Library', icon: <BookOpen className="h-4 w-4" /> },
+  { id: 'apk-builder', label: 'Android APK', shortLabel: 'APK', icon: <Smartphone className="h-4 w-4" /> },
+];
+
 export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>('chat');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
+  // Theme state (Pure Black OLED default + Bright/Dark toggle + Custom Theme Builder)
   const [themeState, setThemeState] = useState<ThemeState>(loadThemeState);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
 
@@ -146,10 +199,7 @@ export default function App() {
   }, [themeState]);
 
   const handleToggleColorMode = useCallback(() => {
-    setThemeState((prev) => ({
-      ...prev,
-      mode: prev.mode === 'dark' ? 'light' : 'dark',
-    }));
+    setThemeState((prev) => ({ ...prev, mode: prev.mode === 'dark' ? 'light' : 'dark' }));
   }, []);
 
   const handleChangeColorMode = useCallback((mode: ColorMode) => {
@@ -161,19 +211,14 @@ export default function App() {
   }, []);
 
   const handleUpdateCustomTheme = useCallback((patch: Partial<CustomThemeConfig>) => {
-    setThemeState((prev) => ({
-      ...prev,
-      custom: { ...prev.custom, ...patch },
-    }));
+    setThemeState((prev) => ({ ...prev, custom: { ...prev.custom, ...patch } }));
   }, []);
 
   const handleResetTheme = useCallback(() => {
-    setThemeState({
-      ...DEFAULT_THEME_STATE,
-      custom: { ...DEFAULT_CUSTOM_THEME },
-    });
+    setThemeState({ ...DEFAULT_THEME_STATE, custom: { ...DEFAULT_CUSTOM_THEME } });
   }, []);
 
+  // Vault & security state
   const [settings, setSettings] = useState<SecuritySettings>(loadInitialSettings);
   const [hasPasscode, setHasPasscode] = useState<boolean>(
     () => localStorage.getItem(PASSCODE_FLAG_KEY) === '1'
@@ -184,27 +229,30 @@ export default function App() {
   const [activePasscode, setActivePasscode] = useState<string | null>(null);
   const [windowBlurred, setWindowBlurred] = useState(false);
 
+  // Sessions & local knowledge base
   const [sessions, setSessions] = useState<ChatSession[]>(() => [createEmptySession()]);
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => '');
+  const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [rawDbRecords, setRawDbRecords] = useState<StoredEncryptedSessionRecord[]>([]);
   const [userRagDocs, setUserRagDocs] = useState<KnowledgeDocument[]>([]);
   const [sessionSearch, setSessionSearch] = useState('');
-  const [saveFeedback, setSaveFeedback] = useState(false);
 
-  const [engineMode, setEngineMode] = useState<EngineMode>(() => {
+  // AI model & reasoning state
+  const [preferredOfflineModel, setPreferredOfflineModel] = useState<OfflineModelChoice>(
+    loadPreferredOfflineChoice
+  );
+  const [selectedModel, setSelectedModel] = useState<ModelChoice>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('mode') === 'offline' || navigator.onLine === false) {
-        return 'local-offline';
+        return loadPreferredOfflineChoice();
       }
     }
-    return 'gemini-4-hydrogen';
+    return 'auto';
   });
   const [reasoningLevel, setReasoningLevel] = useState<ReasoningTier>('HIGH');
   const [persona, setPersona] = useState<DomainPersona>('quantum-physicist');
   const [chatStyle, setChatStyle] = useState<ChatStyle>('casual');
   const [enableSearch, setEnableSearch] = useState<boolean>(false);
-  const [apiConfigured, setApiConfigured] = useState<boolean | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [externalCircuit, setExternalCircuit] = useState<ExternalQuantumCircuit | null>(null);
@@ -212,21 +260,23 @@ export default function App() {
     browserLlmClient.getState()
   );
 
-  // Firebase Auth & Cloud Sync state
+  // Firebase Auth & cloud sync state
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [cloudSynced, setCloudSynced] = useState<boolean>(false);
 
-  // Offline-first phone connectivity & PWA install tracking
+  // Connectivity, PWA & Android config
   const isOnline = useOnlineStatus();
   const pwa = usePWAInstall();
+  const [androidConfig, setAndroidConfig] = useState<AndroidBuildConfig>(
+    DEFAULT_ANDROID_BUILD_CONFIG
+  );
 
-  const [incomingAccessCode, setIncomingAccessCode] = useState<string | null>(() => {
+  const [incomingAccessCode] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const urlAccess = params.get('access');
+      const urlAccess = new URLSearchParams(window.location.search).get('access');
       if (urlAccess && urlAccess.trim().length >= 6) {
         const clean = sanitizePassCode(urlAccess);
         saveLocalAccessActivation({
@@ -242,8 +292,7 @@ export default function App() {
 
   const [phoneHubOpen, setPhoneHubOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    const wantsInstall = params.get('install') === '1';
+    const wantsInstall = new URLSearchParams(window.location.search).get('install') === '1';
     const isStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -257,48 +306,43 @@ export default function App() {
     setMobileMenuOpen(false);
   }, []);
 
-  // Keep local access activation synced if URL changes
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const urlAccess = params.get('access');
-    if (urlAccess && urlAccess.trim().length >= 6) {
-      const clean = sanitizePassCode(urlAccess);
-      setIncomingAccessCode(clean);
-      saveLocalAccessActivation({
-        passCode: clean,
-        deviceId: getOrCreateLocalDeviceId(),
-        activatedAt: Date.now(),
-      });
+  const handleQuickInstall = useCallback(async () => {
+    if (pwa.isInstallable) {
+      const accepted = await pwa.install();
+      if (accepted) return;
     }
-  }, []);
-
-  const [androidConfig, setAndroidConfig] = useState<AndroidBuildConfig>(
-    DEFAULT_ANDROID_BUILD_CONFIG
-  );
+    openPhoneHub('install');
+  }, [pwa, openPhoneHub]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const profileReadyUidRef = useRef<string | null>(null);
+  const autoSwitchedFromOnlineRef = useRef<OnlineModelChoice | null>(null);
 
   const allRagDocuments = useMemo(
     () => [...userRagDocs, ...BUILTIN_KNOWLEDGE_PACKS],
     [userRagDocs]
   );
 
-  // Sync activeSessionId initially
+  const engineMode: EngineMode = selectedModel.startsWith('offline-')
+    ? 'local-offline'
+    : 'gemini-4-hydrogen';
+
   useEffect(() => {
     if (!activeSessionId && sessions.length > 0) {
       setActiveSessionId(sessions[0].id);
     }
   }, [activeSessionId, sessions]);
 
-  // Subscribe to in-browser WebGPU/Wasm neural model state
-  useEffect(() => {
-    return browserLlmClient.subscribe(setLocalLlmState);
-  }, []);
+  useEffect(() => browserLlmClient.subscribe(setLocalLlmState), []);
 
-  // Subscribe to Firebase Authentication state
+  // Subscribe to Firebase Auth & complete any redirect sign-in on startup
   useEffect(() => {
+    void completePendingGoogleRedirect().then((redirectUser) => {
+      if (redirectUser) {
+        setFirebaseUser(redirectUser);
+        setAuthNotice(null);
+      }
+    });
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
@@ -310,37 +354,33 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Automatically switch to Local Offline mode if the phone loses internet connection
+  // Seamless automatic switch to local offline AI when internet drops, and auto-restore when back online
   useEffect(() => {
-    if (!isOnline) {
-      setEngineMode('local-offline');
+    if (!isOnline && !selectedModel.startsWith('offline-')) {
+      autoSwitchedFromOnlineRef.current = selectedModel as OnlineModelChoice;
+      const loadedChoice =
+        localLlmState.status === 'ready'
+          ? getOfflineModelInfo(localLlmState.modelId).choiceId
+          : null;
+      setSelectedModel(resolveAutoFallbackOfflineModel(loadedChoice, preferredOfflineModel));
+    } else if (isOnline && autoSwitchedFromOnlineRef.current && !settings.airGappedEnforced) {
+      const restore = autoSwitchedFromOnlineRef.current;
+      autoSwitchedFromOnlineRef.current = null;
+      setSelectedModel(restore);
     }
-  }, [isOnline]);
+  }, [
+    isOnline,
+    selectedModel,
+    localLlmState.status,
+    localLlmState.modelId,
+    preferredOfflineModel,
+    settings.airGappedEnforced,
+  ]);
 
-  // Check backend health once on mount (only when online)
-  useEffect(() => {
-    if (!isOnline) {
-      setApiConfigured(false);
-      return;
-    }
-    fetch('/api/health')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && typeof data.apiConfigured === 'boolean') {
-          setApiConfigured(data.apiConfigured);
-        }
-      })
-      .catch(() => {
-        setApiConfigured(false);
-      });
-  }, [isOnline]);
-
-  // Load encrypted sessions & encrypted custom RAG documents on mount when not passcode-locked
+  // Load encrypted sessions & RAG notes from local IndexedDB
   useEffect(() => {
     if (isLocked) {
-      listEncryptedRecordsRaw()
-        .then(setRawDbRecords)
-        .catch(() => {});
+      listEncryptedRecordsRaw().then(setRawDbRecords).catch(() => {});
       return;
     }
 
@@ -353,20 +393,14 @@ export default function App() {
           setActiveSessionId(loaded[0].id);
         }
       })
-      .catch(() => {
-        // Fresh vault or mismatched device key
-      });
+      .catch(() => {});
 
     listAndDecryptRagDocuments(cryptoKey)
-      .then(({ documents }) => {
-        setUserRagDocs(documents);
-      })
-      .catch(() => {
-        // Fresh RAG vault
-      });
+      .then(({ documents }) => setUserRagDocs(documents))
+      .catch(() => {});
   }, [isLocked, activePasscode]);
 
-  // Sync user profile, sessions, and offline RAG notes with Firestore when signed in
+  // Sync profile, sessions, and RAG notes with Firestore when signed in
   useEffect(() => {
     if (!authReady || !firebaseUser || isLocked) return;
 
@@ -379,8 +413,8 @@ export default function App() {
         });
         if (cancelled) return;
         profileReadyUidRef.current = firebaseUser.uid;
-        if (isOnline) {
-          setEngineMode(prefs.preferredEngine);
+        if (isOnline && prefs.preferredEngine === 'local-offline') {
+          setSelectedModel(DEFAULT_OFFLINE_CHOICE);
         }
         setChatStyle(prefs.preferredStyle);
 
@@ -390,25 +424,16 @@ export default function App() {
         ]);
         if (cancelled) return;
 
+        const cryptoKey = resolveActiveCryptoKey(activePasscode);
         if (cloudSessions.length > 0) {
-          const cryptoKey = resolveActiveCryptoKey(activePasscode);
           setSessions((prev) => {
-            const mergedMap = new Map<string, ChatSession>();
-            for (const s of prev) {
-              if (s.messages.length > 0 || prev.length === 1) {
-                mergedMap.set(s.id, s);
-              }
-            }
-            for (const cs of cloudSessions) {
-              const existing = mergedMap.get(cs.id);
-              if (!existing || cs.updatedAt >= existing.updatedAt) {
-                mergedMap.set(cs.id, cs);
-              }
-            }
-            const merged = Array.from(mergedMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+            const merged = mergeByUpdatedAt(
+              prev,
+              cloudSessions,
+              (s) => s.messages.length > 0 || prev.length === 1
+            );
             return merged.length > 0 ? merged : prev;
           });
-          // Cache synced sessions in encrypted local IndexedDB for 100% offline phone availability
           await Promise.all(
             cloudSessions.slice(0, 15).map((cs) => saveEncryptedSession(cs, cryptoKey).catch(() => {}))
           );
@@ -417,18 +442,7 @@ export default function App() {
         }
 
         if (cloudDocs.length > 0) {
-          const cryptoKey = resolveActiveCryptoKey(activePasscode);
-          setUserRagDocs((prev) => {
-            const docMap = new Map<string, KnowledgeDocument>();
-            for (const d of prev) docMap.set(d.id, d);
-            for (const cd of cloudDocs) {
-              const existing = docMap.get(cd.id);
-              if (!existing || cd.updatedAt >= existing.updatedAt) {
-                docMap.set(cd.id, cd);
-              }
-            }
-            return Array.from(docMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-          });
+          setUserRagDocs((prev) => mergeByUpdatedAt(prev, cloudDocs));
           await Promise.all(
             cloudDocs.slice(0, 15).map((cd) => saveEncryptedRagDocument(cd, cryptoKey).catch(() => {}))
           );
@@ -439,8 +453,12 @@ export default function App() {
       } catch (err) {
         if (!cancelled) {
           setCloudSynced(false);
-          const msg = err instanceof Error ? err.message : 'Cloud sync paused (using offline vault).';
-          setAuthNotice(msg.includes('Quota exceeded') ? 'Firestore daily quota reached — local vault still active.' : null);
+          const msg = err instanceof Error ? err.message : '';
+          setAuthNotice(
+            msg.includes('Quota exceeded')
+              ? 'Firestore daily quota reached — local vault remains active.'
+              : null
+          );
         }
       }
     };
@@ -451,7 +469,6 @@ export default function App() {
     };
   }, [authReady, firebaseUser?.uid, isLocked]);
 
-  // Persist security settings
   useEffect(() => {
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -460,25 +477,25 @@ export default function App() {
     }
   }, [settings]);
 
-  // Anti-shoulder privacy blur when browser loses focus
   useEffect(() => {
     if (!settings.privacyBlurOnUnfocus) {
       setWindowBlurred(false);
       return;
     }
-    const handleBlur = () => setWindowBlurred(true);
-    const handleFocus = () => setWindowBlurred(false);
-    window.addEventListener('blur', handleBlur);
-    window.addEventListener('focus', handleFocus);
+    const onBlur = () => setWindowBlurred(true);
+    const onFocus = () => setWindowBlurred(false);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     return () => {
-      window.removeEventListener('blur', handleBlur);
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
     };
   }, [settings.privacyBlurOnUnfocus]);
 
-  const activeSession = useMemo(() => {
-    return sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
-  }, [sessions, activeSessionId]);
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],
+    [sessions, activeSessionId]
+  );
 
   const filteredSessions = useMemo(() => {
     const q = sessionSearch.trim().toLowerCase();
@@ -494,15 +511,12 @@ export default function App() {
     async (session: ChatSession) => {
       const cryptoKey = resolveActiveCryptoKey(activePasscode);
       await saveEncryptedSession(session, cryptoKey);
-      const latestRaw = await listEncryptedRecordsRaw();
-      setRawDbRecords(latestRaw);
+      setRawDbRecords(await listEncryptedRecordsRaw());
 
       if (firebaseUser && profileReadyUidRef.current === firebaseUser.uid && session.messages.length > 0) {
         upsertCloudSession(firebaseUser.uid, session)
           .then(() => setCloudSynced(true))
-          .catch(() => {
-            // Keep offline local copy intact when network/cloud is unavailable
-          });
+          .catch(() => {});
       }
     },
     [activePasscode, firebaseUser]
@@ -510,18 +524,19 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     if (!isOnline) {
-      setAuthNotice('Connect to Wi-Fi or mobile data once to sign in with Google.');
+      setAuthNotice('Connect to the internet once to sign in with Google.');
       return;
     }
     setAuthBusy(true);
     setAuthNotice(null);
     try {
-      await signInWithGoogle();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in cancelled.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthNotice('Google Sign-In could not complete. Try again or continue offline.');
+      const signedInUser = await signInWithGoogle();
+      if (signedInUser) {
+        setFirebaseUser(signedInUser);
+        setAuthNotice(null);
       }
+    } catch (err) {
+      setAuthNotice(formatFirebaseAuthError(err));
     } finally {
       setAuthBusy(false);
     }
@@ -537,34 +552,42 @@ export default function App() {
     }
   };
 
-  const handleChangeEngineMode = (nextMode: EngineMode) => {
-    setEngineMode(nextMode);
+  const syncUserPrefs = (nextEngine: EngineMode, nextStyle: ChatStyle) => {
     if (firebaseUser && profileReadyUidRef.current === firebaseUser.uid) {
       updateUserCloudPreferences(firebaseUser, {
-        preferredEngine: nextMode,
-        preferredStyle: chatStyle,
-      }).catch(() => {});
-    }
-  };
-
-  const handleChangeChatStyle = (nextStyle: ChatStyle) => {
-    setChatStyle(nextStyle);
-    if (firebaseUser && profileReadyUidRef.current === firebaseUser.uid) {
-      updateUserCloudPreferences(firebaseUser, {
-        preferredEngine: engineMode,
+        preferredEngine: nextEngine,
         preferredStyle: nextStyle,
       }).catch(() => {});
     }
   };
 
-  const handleSaveCurrentSession = async () => {
-    if (!activeSession) return;
-    await persistSessionEncrypted({
-      ...activeSession,
-      updatedAt: Date.now(),
-    });
-    setSaveFeedback(true);
-    window.setTimeout(() => setSaveFeedback(false), 1500);
+  const handleSelectModel = (nextModel: ModelChoice) => {
+    autoSwitchedFromOnlineRef.current = null;
+    setSelectedModel(nextModel);
+    if (nextModel.startsWith('offline-')) {
+      const offlineChoice = nextModel as OfflineModelChoice;
+      setPreferredOfflineModel(offlineChoice);
+      try {
+        localStorage.setItem(PREFERRED_OFFLINE_MODEL_KEY, offlineChoice);
+      } catch {
+        // ignore storage errors
+      }
+    } else if (nextModel === 'hydrogen-xhigh') {
+      setReasoningLevel('XHIGH');
+    } else if (nextModel === 'hydrogen-pro' && reasoningLevel === 'LOW') {
+      setReasoningLevel('HIGH');
+    } else if (nextModel === 'auto' && reasoningLevel === 'XHIGH') {
+      setReasoningLevel('HIGH');
+    }
+    const nextEngine: EngineMode = nextModel.startsWith('offline-')
+      ? 'local-offline'
+      : 'gemini-4-hydrogen';
+    syncUserPrefs(nextEngine, chatStyle);
+  };
+
+  const handleChangeChatStyle = (nextStyle: ChatStyle) => {
+    setChatStyle(nextStyle);
+    syncUserPrefs(engineMode, nextStyle);
   };
 
   const handleNewSession = () => {
@@ -580,10 +603,23 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  const handleTogglePinSession = async (sessionId: string) => {
+    let updatedTarget: ChatSession | null = null;
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id !== sessionId) return s;
+        updatedTarget = { ...s, pinned: !s.pinned };
+        return updatedTarget;
+      })
+    );
+    if (updatedTarget) {
+      await persistSessionEncrypted(updatedTarget).catch(() => {});
+    }
+  };
+
   const handleDeleteSession = async (sessionId: string) => {
     await deleteEncryptedRecordRaw(sessionId);
-    const latestRaw = await listEncryptedRecordsRaw();
-    setRawDbRecords(latestRaw);
+    setRawDbRecords(await listEncryptedRecordsRaw());
 
     if (firebaseUser && profileReadyUidRef.current === firebaseUser.uid) {
       deleteCloudSession(firebaseUser.uid, sessionId).catch(() => {});
@@ -615,8 +651,7 @@ export default function App() {
       updatedAt: now,
       builtIn: false,
     };
-    const cryptoKey = resolveActiveCryptoKey(activePasscode);
-    await saveEncryptedRagDocument(doc, cryptoKey);
+    await saveEncryptedRagDocument(doc, resolveActiveCryptoKey(activePasscode));
     setUserRagDocs((prev) => [doc, ...prev]);
 
     if (firebaseUser && profileReadyUidRef.current === firebaseUser.uid) {
@@ -627,7 +662,6 @@ export default function App() {
   const handleDeleteRagDocument = async (docId: string) => {
     await deleteEncryptedRagDocument(docId);
     setUserRagDocs((prev) => prev.filter((d) => d.id !== docId));
-
     if (firebaseUser && profileReadyUidRef.current === firebaseUser.uid) {
       deleteCloudRagDoc(firebaseUser.uid, docId).catch(() => {});
     }
@@ -635,8 +669,7 @@ export default function App() {
 
   const handleSetPasscode = async (newPasscode: string) => {
     const nonEmpty = sessions.filter((s) => s.messages.length > 0);
-    const toPersist = nonEmpty.length > 0 ? nonEmpty : sessions;
-    const records = await reencryptAllSessions(toPersist, newPasscode);
+    const records = await reencryptAllSessions(nonEmpty.length > 0 ? nonEmpty : sessions, newPasscode);
     await reencryptAllRagDocuments(userRagDocs, newPasscode);
     setRawDbRecords(records);
     setActivePasscode(newPasscode);
@@ -654,14 +687,9 @@ export default function App() {
       setUserRagDocs(decryptedDocs);
       setActivePasscode(passcode);
       setIsLocked(false);
-      if (decrypted.length > 0) {
-        setSessions(decrypted);
-        setActiveSessionId(decrypted[0].id);
-      } else {
-        const fresh = createEmptySession();
-        setSessions([fresh]);
-        setActiveSessionId(fresh.id);
-      }
+      const nextSessions = decrypted.length > 0 ? decrypted : [createEmptySession()];
+      setSessions(nextSessions);
+      setActiveSessionId(nextSessions[0].id);
       return true;
     } catch {
       return false;
@@ -697,19 +725,6 @@ export default function App() {
     setStreamingStatus(null);
   };
 
-  const handleLoadLocalLlm = () => {
-    browserLlmClient.loadModel();
-  };
-
-  const handleUnloadLocalLlm = () => {
-    browserLlmClient.unloadModel();
-  };
-
-  const handleOpenCircuitInLab = (numQubits: number, gates: QuantumGateOp[]) => {
-    setExternalCircuit({ numQubits, gates, key: Date.now() });
-    setActiveView('quantum-lab');
-  };
-
   const handleSendMessage = async (
     prompt: string,
     imageAttachment?: ImageAttachment,
@@ -717,8 +732,9 @@ export default function App() {
   ) => {
     if (!activeSession) return;
     const targetSessionId = activeSession.id;
-    const effectiveMode: EngineMode =
-      settings.airGappedEnforced || !isOnline ? 'local-offline' : engineMode;
+    const useOffline =
+      settings.airGappedEnforced || !isOnline || selectedModel.startsWith('offline-');
+    const effectiveMode: EngineMode = useOffline ? 'local-offline' : 'gemini-4-hydrogen';
     const now = Date.now();
     const existingMessages = baseHistoryOverride ?? activeSession.messages;
 
@@ -730,6 +746,9 @@ export default function App() {
       ...(imageAttachment ? { imageAttachment } : {}),
     };
 
+    const offlineInfo = getOfflineModelInfo(
+      selectedModel.startsWith('offline-') ? selectedModel : localLlmState.modelId
+    );
     const assistantId = `a-${now + 1}`;
     const placeholderMsg: ChatMessage = {
       id: assistantId,
@@ -737,33 +756,35 @@ export default function App() {
       content: '',
       timestamp: now + 1,
       engineUsed: effectiveMode,
-      modelLabel:
-        effectiveMode === 'local-offline'
-          ? localLlmState.status === 'ready'
-            ? `Local Qwen2.5 Neural (${localLlmState.backend === 'webgpu' ? 'WebGPU' : 'Wasm'})`
-            : 'Local Verified Engine'
-          : 'Gemini Auto',
-      reasoningLevel: effectiveMode === 'gemini-4-hydrogen' ? reasoningLevel : undefined,
+      modelLabel: useOffline
+        ? localLlmState.status === 'ready'
+          ? `${offlineInfo.shortLabel} (${localLlmState.backend === 'webgpu' ? 'WebGPU' : 'Wasm'})`
+          : 'Local Verified Engine'
+        : 'Vibex Auto',
+      reasoningLevel: !useOffline ? reasoningLevel : undefined,
       personaUsed: persona,
     };
 
-    const computedTitle =
-      existingMessages.length === 0
-        ? prompt.slice(0, 48) + (prompt.length > 48 ? '…' : '')
-        : activeSession.title;
-
     const priorMessages = [...existingMessages, userMsg];
-
-    const updatedWithPlaceholder: ChatSession = {
+    const baseSession: ChatSession = {
       ...activeSession,
-      title: computedTitle,
+      title:
+        existingMessages.length === 0
+          ? prompt.slice(0, 44) + (prompt.length > 44 ? '…' : '')
+          : activeSession.title,
       updatedAt: now,
       messages: [...priorMessages, placeholderMsg],
     };
 
-    setSessions((prev) =>
-      prev.map((s) => (s.id === targetSessionId ? updatedWithPlaceholder : s))
-    );
+    const commitAssistantMessage = async (finalMsg: ChatMessage) => {
+      const completedSession: ChatSession = {
+        ...baseSession,
+        updatedAt: Date.now(),
+        messages: [...priorMessages, finalMsg],
+      };
+      setSessions((prev) => prev.map((s) => (s.id === targetSessionId ? completedSession : s)));
+      await persistSessionEncrypted(completedSession).catch(() => {});
+    };
 
     const updateAssistantLive = (patch: Partial<ChatMessage>) => {
       setSessions((prev) =>
@@ -771,33 +792,86 @@ export default function App() {
           s.id === targetSessionId
             ? {
                 ...s,
-                messages: s.messages.map((m) =>
-                  m.id === assistantId ? { ...m, ...patch } : m
-                ),
+                messages: s.messages.map((m) => (m.id === assistantId ? { ...m, ...patch } : m)),
               }
             : s
         )
       );
     };
 
-    // Local 100% Offline Hybrid Mode:
-    // 1) Exact deterministic QALR/Circuit/Matrix/Calculus verification whenever applicable
-    // 2) Genuine in-browser WebGPU/Wasm neural LLM (Qwen2.5-0.5B-Instruct) with multi-turn memory + BM25 RAG when loaded
-    if (effectiveMode === 'local-offline') {
-      const localResult = solveQuantumQueryLocally(prompt, allRagDocuments, persona, chatStyle);
+    setSessions((prev) => prev.map((s) => (s.id === targetSessionId ? baseSession : s)));
+
+    const runOfflineReply = async (isAutoFallback: boolean) => {
+      let localResult: ReturnType<typeof solveQuantumQueryLocally>;
+      try {
+        localResult = solveQuantumQueryLocally(prompt, allRagDocuments, persona, chatStyle);
+      } catch (err) {
+        localResult = {
+          markdown:
+            err instanceof Error
+              ? `Could not complete local analysis: ${err.message}`
+              : 'Could not complete local analysis for this prompt.',
+          thinkingTrace: 'Local solver encountered an unexpected error.',
+          verifiedArtifacts: [],
+          sources: [],
+          durationMs: 1,
+        };
+      }
       const imageNotice = imageAttachment
-        ? '\n\n> **Offline Note:** Image OCR requires Gemini Auto (or on-device Android Gemma 4 E4B multimodal weights). Text analysis completed locally.\n'
+        ? '\n\n> **Offline Note:** Image analysis requires cloud mode. Text analysis completed locally.\n'
         : '';
+      const fallbackPrefix = isAutoFallback ? 'Auto-Fallback · ' : '';
 
-      const shouldUseNeuralLlm =
-        localLlmState.status === 'ready' && localResult.verifiedArtifacts.length === 0;
+      const hasExactVerifiedSolution =
+        Boolean(localResult.isDeterministicExact) || localResult.verifiedArtifacts.length > 0;
 
-      if (shouldUseNeuralLlm) {
+      // Auto-load the user's selected offline neural model when they ask a general question before clicking Load
+      let effectiveLlmState = browserLlmClient.getState();
+      if (
+        !hasExactVerifiedSolution &&
+        !isAutoFallback &&
+        selectedModel.startsWith('offline-') &&
+        isOnline
+      ) {
+        const targetInfo = getOfflineModelInfo(selectedModel);
+        if (
+          effectiveLlmState.status !== 'ready' ||
+          effectiveLlmState.modelId !== targetInfo.hfModelId
+        ) {
+          setIsStreaming(true);
+          setStreamingStatus(`Caching ${targetInfo.shortLabel} (${targetInfo.sizeLabel})...`);
+          updateAssistantLive({
+            engineUsed: 'local-offline',
+            modelLabel: `${targetInfo.shortLabel} (Loading)`,
+          });
+          const unsubProgress = browserLlmClient.subscribe((st) => {
+            if (st.status === 'downloading') {
+              setStreamingStatus(st.statusText || `Caching ${targetInfo.shortLabel} (${st.progress}%)...`);
+            }
+          });
+          try {
+            effectiveLlmState = await browserLlmClient.loadModelAndWait(selectedModel);
+          } catch {
+            // Fall through gracefully to local engine if download fails or is blocked
+          } finally {
+            unsubProgress();
+          }
+        }
+      }
+
+      if (effectiveLlmState.status === 'ready' && !hasExactVerifiedSolution) {
         setIsStreaming(true);
-        const backendTag = localLlmState.backend === 'webgpu' ? 'WebGPU' : 'Wasm';
-        const neuralLabel = `Local Qwen2.5 Neural (${backendTag})`;
-        setStreamingStatus(`Generating locally on ${backendTag}...`);
-        updateAssistantLive({ modelLabel: neuralLabel });
+        const backendTag = effectiveLlmState.backend === 'webgpu' ? 'WebGPU' : 'Wasm';
+        const loadedInfo = getOfflineModelInfo(effectiveLlmState.modelId);
+        setStreamingStatus(
+          isAutoFallback
+            ? `Connection dropped — reasoning locally with ${loadedInfo.shortLabel}...`
+            : `Generating locally on ${backendTag}...`
+        );
+        updateAssistantLive({
+          engineUsed: 'local-offline',
+          modelLabel: `${fallbackPrefix}${loadedInfo.shortLabel} (${backendTag})`,
+        });
 
         const ragHits = searchKnowledgeBase(prompt, allRagDocuments, 2);
         const ragSources: CitationSource[] = ragHits.map((h) => ({
@@ -805,18 +879,14 @@ export default function App() {
           snippet: h.snippet,
           kind: 'local-rag',
         }));
-
         const ragContext =
           ragHits.length > 0
-            ? `\n\nRelevant local reference snippets:\n${ragHits
+            ? `\n\nReference snippets:\n${ragHits
                 .map((h, i) => `[${i + 1}] ${h.documentTitle}: ${h.snippet.slice(0, 320)}`)
                 .join('\n')}`
             : '';
 
-        const systemPrompt =
-          chatStyle === 'hyper-focus'
-            ? `You are Vibex (created by Mahaddev) in Focus Mode. Zero greetings, zero filler, zero repetition. Give only the direct, concise answer or shortest clear steps.${ragContext}`
-            : `You are Vibex (created by Mahaddev). Be concise, direct, and helpful. Answer immediately with zero filler or long intros. Keep simple answers to 1-3 sentences.${ragContext}`;
+        const systemPrompt = `You are Vibex (created by Mahaddev), a helpful, natural, and accurate AI assistant. Adapt naturally to every request: be warm, clear, and practical for everyday life, casual conversation, writing, and general questions; be rigorous, step-by-step, and precise for math, logic, coding, and quantum computing. Avoid robotic filler.${ragContext}`;
 
         const recentTurns: LocalLlmMessage[] = priorMessages
           .filter((m) => !m.isError && m.content.trim().length > 0)
@@ -832,49 +902,45 @@ export default function App() {
             [{ role: 'system', content: systemPrompt }, ...recentTurns],
             (chunk) => {
               localAccumulated += chunk;
-              updateAssistantLive({ content: localAccumulated });
+              const parsed = splitThinkingStream(localAccumulated);
+              if (parsed.isThinking) {
+                setStreamingStatus(`Reasoning locally on ${backendTag}...`);
+              } else {
+                setStreamingStatus(`Generating locally on ${backendTag}...`);
+              }
+              updateAssistantLive({
+                content: parsed.answerText,
+                thinkingTrace: parsed.thinkingTrace || undefined,
+              });
             },
-            256
+            loadedInfo.maxNewTokens
           );
-
-          const finalText = (localAccumulated || neuralRes.text || localResult.markdown) + imageNotice;
-          const completedMsg: ChatMessage = {
+          const finalParsed = splitThinkingStream(localAccumulated || neuralRes.text);
+          const finalBody = finalParsed.answerText || localResult.markdown;
+          await commitAssistantMessage({
             ...placeholderMsg,
-            modelLabel: `Local Qwen2.5 Neural (${neuralRes.backend === 'webgpu' ? 'WebGPU' : 'Wasm'})`,
-            content: finalText,
+            engineUsed: 'local-offline',
+            modelLabel: `${fallbackPrefix}${loadedInfo.shortLabel} (${neuralRes.backend === 'webgpu' ? 'WebGPU' : 'Wasm'})`,
+            content: finalBody + imageNotice,
+            thinkingTrace: finalParsed.thinkingTrace || undefined,
             sources: ragSources.length > 0 ? ragSources : undefined,
             durationMs: neuralRes.durationMs,
-          };
-          const completedSession: ChatSession = {
-            ...updatedWithPlaceholder,
-            updatedAt: Date.now(),
-            messages: [...priorMessages, completedMsg],
-          };
-          setSessions((prev) =>
-            prev.map((s) => (s.id === targetSessionId ? completedSession : s))
-          );
-          await persistSessionEncrypted(completedSession);
+          });
         } catch (err) {
-          const fallbackMsg: ChatMessage = {
+          const partialParsed = splitThinkingStream(localAccumulated);
+          await commitAssistantMessage({
             ...placeholderMsg,
-            modelLabel: 'Local Verified Engine',
-            content: localAccumulated
-              ? `${localAccumulated}\n\n*(Local generation stopped)*`
+            engineUsed: 'local-offline',
+            modelLabel: `${fallbackPrefix}Local Verified Engine`,
+            content: partialParsed.answerText
+              ? `${partialParsed.answerText}\n\n*(Local generation stopped)*`
               : err instanceof Error
                 ? err.message
                 : localResult.markdown,
-            isError: !localAccumulated,
+            thinkingTrace: partialParsed.thinkingTrace || undefined,
+            isError: !partialParsed.answerText,
             durationMs: localResult.durationMs,
-          };
-          const fallbackSession: ChatSession = {
-            ...updatedWithPlaceholder,
-            updatedAt: Date.now(),
-            messages: [...priorMessages, fallbackMsg],
-          };
-          setSessions((prev) =>
-            prev.map((s) => (s.id === targetSessionId ? fallbackSession : s))
-          );
-          await persistSessionEncrypted(fallbackSession);
+          });
         } finally {
           setIsStreaming(false);
           setStreamingStatus(null);
@@ -882,188 +948,119 @@ export default function App() {
         return;
       }
 
-      const completedMsg: ChatMessage = {
-        ...placeholderMsg,
-        modelLabel: 'Local Verified Engine',
-        content: localResult.markdown + imageNotice,
-        thinkingTrace: localResult.thinkingTrace,
-        verifiedArtifacts: localResult.verifiedArtifacts,
-        sources: localResult.sources,
-        durationMs: localResult.durationMs,
-      };
-      const completedSession: ChatSession = {
-        ...updatedWithPlaceholder,
-        updatedAt: Date.now(),
-        messages: [...priorMessages, completedMsg],
-      };
-      setSessions((prev) =>
-        prev.map((s) => (s.id === targetSessionId ? completedSession : s))
-      );
-      await persistSessionEncrypted(completedSession);
+      try {
+        await commitAssistantMessage({
+          ...placeholderMsg,
+          engineUsed: 'local-offline',
+          modelLabel: `${fallbackPrefix}Local Verified Engine`,
+          content: localResult.markdown + imageNotice,
+          thinkingTrace: localResult.thinkingTrace,
+          verifiedArtifacts: localResult.verifiedArtifacts,
+          sources: localResult.sources,
+          durationMs: localResult.durationMs,
+        });
+      } finally {
+        setIsStreaming(false);
+        setStreamingStatus(null);
+      }
+    };
+
+    // 1. Offline hybrid engine (deterministic math/logic/quantum verifier + optional local ONNX LLM)
+    let hasExactConstraintPuzzle = false;
+    if (!useOffline && !imageAttachment) {
+      try {
+        hasExactConstraintPuzzle = solveConstraintPuzzle(prompt) !== null;
+      } catch {
+        hasExactConstraintPuzzle = false;
+      }
+    }
+    if (useOffline || hasExactConstraintPuzzle) {
+      await runOfflineReply(false);
       return;
     }
 
-    // Cloud Smart Auto-Routed Gemini SSE Streaming (Gemini 3.1 Flash Lite + Gemini 4 Hydrogen)
+    // 2. Online Gemini SSE streaming with seamless automatic offline fallback on network drops
     setIsStreaming(true);
     setStreamingStatus('Thinking...');
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const startTime = performance.now();
-    let accumulated = '';
-    let accumulatedThought = '';
-    let resolvedModelLabel = 'Gemini Auto';
-    const collectedArtifacts: VerifiedArtifact[] = [];
-    let collectedSources: CitationSource[] = [];
+    let liveContent = '';
+    let liveThought = '';
+    let liveModelLabel = 'Vibex Auto';
+    const liveArtifacts: VerifiedArtifact[] = [];
+    let liveSources: CitationSource[] = [];
+
+    const preferredModel: OnlineModelChoice =
+      selectedModel === 'hydrogen-xhigh' ||
+      selectedModel === 'hydrogen-pro' ||
+      selectedModel === 'flash-lite'
+        ? selectedModel
+        : 'auto';
 
     try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const result = await streamOnlineChat({
+        messages: priorMessages,
+        reasoningLevel,
+        persona,
+        chatStyle,
+        enableSearch,
+        preferredModel,
         signal: controller.signal,
-        body: JSON.stringify({
-          reasoningLevel,
-          persona,
-          chatStyle,
-          enableSearch,
-          messages: priorMessages
-            .filter((m) => !m.isError)
-            .map((m) => ({
-              role: m.role,
-              content: m.content,
-              ...(m.imageAttachment ? { imageAttachment: m.imageAttachment } : {}),
-            })),
-        }),
+        onModelLabel: (label) => {
+          liveModelLabel = label;
+          updateAssistantLive({ modelLabel: label });
+        },
+        onStatus: setStreamingStatus,
+        onThoughtDelta: (thought) => {
+          liveThought = thought;
+          updateAssistantLive({ thinkingTrace: thought });
+        },
+        onTextDelta: (text) => {
+          liveContent = text;
+          updateAssistantLive({ content: text });
+        },
+        onArtifact: (artifact) => {
+          liveArtifacts.push(artifact);
+          updateAssistantLive({ verifiedArtifacts: [...liveArtifacts] });
+        },
+        onSources: (sources) => {
+          liveSources = sources;
+          updateAssistantLive({ sources });
+        },
       });
 
-      if (!response.ok) {
-        let errorMessage = `Request failed (${response.status})`;
-        try {
-          const errJson = await response.json();
-          if (errJson?.error) errorMessage = parseFriendlyApiError(errJson.error).message;
-        } catch {
-          // ignore
-        }
-        throw new Error(errorMessage);
-      }
-
-      if (!response.body) {
-        throw new Error('Streaming response body unavailable.');
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let finalDuration = Math.round(performance.now() - startTime);
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split('\n\n');
-        buffer = lines.pop() ?? '';
-
-        for (const chunk of lines) {
-          const dataLine = chunk
-            .split('\n')
-            .find((l) => l.startsWith('data: '));
-          if (!dataLine) continue;
-          const payload = JSON.parse(dataLine.slice(6));
-
-          if (payload.type === 'meta' && typeof payload.modelLabel === 'string') {
-            resolvedModelLabel = payload.modelLabel;
-            updateAssistantLive({ modelLabel: resolvedModelLabel });
-            setStreamingStatus(`Streaming via ${resolvedModelLabel}...`);
-          } else if (payload.type === 'thought' && typeof payload.text === 'string') {
-            accumulatedThought += payload.text;
-            updateAssistantLive({ thinkingTrace: accumulatedThought });
-          } else if (payload.type === 'status' && typeof payload.label === 'string') {
-            setStreamingStatus(payload.label);
-          } else if (payload.type === 'tool_result' && payload.artifact) {
-            collectedArtifacts.push(payload.artifact as VerifiedArtifact);
-            updateAssistantLive({ verifiedArtifacts: [...collectedArtifacts] });
-          } else if (payload.type === 'delta' && typeof payload.text === 'string') {
-            accumulated += payload.text;
-            updateAssistantLive({ content: accumulated });
-          } else if (payload.type === 'sources' && Array.isArray(payload.sources)) {
-            collectedSources = payload.sources as CitationSource[];
-            updateAssistantLive({ sources: collectedSources });
-          } else if (payload.type === 'done') {
-            if (typeof payload.modelLabel === 'string') {
-              resolvedModelLabel = payload.modelLabel;
-            }
-            finalDuration = payload.durationMs ?? Math.round(performance.now() - startTime);
-          } else if (payload.type === 'error') {
-            throw new Error(parseFriendlyApiError(payload.error).message);
-          }
-        }
-      }
-
-      const finalSession: ChatSession = {
-        ...updatedWithPlaceholder,
-        updatedAt: Date.now(),
-        messages: [
-          ...priorMessages,
-          {
-            ...placeholderMsg,
-            modelLabel: resolvedModelLabel,
-            content: accumulated || 'No output returned by model.',
-            thinkingTrace: accumulatedThought || undefined,
-            verifiedArtifacts: collectedArtifacts.length > 0 ? collectedArtifacts : undefined,
-            sources: collectedSources.length > 0 ? collectedSources : undefined,
-            durationMs: finalDuration,
-          },
-        ],
-      };
-
-      setSessions((prev) =>
-        prev.map((s) => (s.id === targetSessionId ? finalSession : s))
-      );
-      await persistSessionEncrypted(finalSession);
+      await commitAssistantMessage({
+        ...placeholderMsg,
+        modelLabel: result.modelLabel,
+        content: result.content,
+        thinkingTrace: result.thinkingTrace || undefined,
+        verifiedArtifacts: result.artifacts.length > 0 ? result.artifacts : undefined,
+        sources: result.sources.length > 0 ? result.sources : undefined,
+        durationMs: result.durationMs,
+      });
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        const stoppedSession: ChatSession = {
-          ...updatedWithPlaceholder,
-          updatedAt: Date.now(),
-          messages: [
-            ...priorMessages,
-            {
-              ...placeholderMsg,
-              modelLabel: resolvedModelLabel,
-              content: accumulated
-                ? `${accumulated}\n\n*(Generation stopped)*`
-                : '*(Generation stopped)*',
-              thinkingTrace: accumulatedThought || undefined,
-              verifiedArtifacts: collectedArtifacts.length > 0 ? collectedArtifacts : undefined,
-              sources: collectedSources.length > 0 ? collectedSources : undefined,
-              durationMs: Math.round(performance.now() - startTime),
-            },
-          ],
-        };
-        setSessions((prev) =>
-          prev.map((s) => (s.id === targetSessionId ? stoppedSession : s))
-        );
-        await persistSessionEncrypted(stoppedSession);
+        await commitAssistantMessage({
+          ...placeholderMsg,
+          modelLabel: liveModelLabel,
+          content: liveContent ? `${liveContent}\n\n*(Generation stopped)*` : '*(Generation stopped)*',
+          thinkingTrace: liveThought || undefined,
+          verifiedArtifacts: liveArtifacts.length > 0 ? liveArtifacts : undefined,
+          sources: liveSources.length > 0 ? liveSources : undefined,
+          durationMs: Math.round(performance.now() - startTime),
+        });
+      } else if (!liveContent && shouldAutoFallbackToOffline(err, isOnline)) {
+        // Network dropped or cloud server unreachable: complete seamlessly with local offline AI
+        await runOfflineReply(true);
       } else {
-        const message = parseFriendlyApiError(err).message;
-        const erroredSession: ChatSession = {
-          ...updatedWithPlaceholder,
-          updatedAt: Date.now(),
-          messages: [
-            ...priorMessages,
-            {
-              ...placeholderMsg,
-              modelLabel: resolvedModelLabel,
-              content: message,
-              isError: true,
-              durationMs: Math.round(performance.now() - startTime),
-            },
-          ],
-        };
-        setSessions((prev) =>
-          prev.map((s) => (s.id === targetSessionId ? erroredSession : s))
-        );
-        await persistSessionEncrypted(erroredSession);
+        await commitAssistantMessage({
+          ...placeholderMsg,
+          modelLabel: liveModelLabel,
+          content: parseFriendlyApiError(err).message,
+          isError: true,
+          durationMs: Math.round(performance.now() - startTime),
+        });
       }
     } finally {
       setIsStreaming(false);
@@ -1078,13 +1075,16 @@ export default function App() {
     if (idx <= 0) return;
     const prevUser = activeSession.messages[idx - 1];
     if (!prevUser || prevUser.role !== 'user') return;
-    const trimmedHistory = activeSession.messages.slice(0, idx - 1);
-    void handleSendMessage(prevUser.content, prevUser.imageAttachment, trimmedHistory);
+    void handleSendMessage(prevUser.content, prevUser.imageAttachment, activeSession.messages.slice(0, idx - 1));
   };
 
-  const handleSendCircuitToChat = (prompt: string) => {
-    setActiveView('chat');
-    void handleSendMessage(prompt);
+  const handleAnswerUserMessage = (userMsgId: string) => {
+    if (!activeSession || isStreaming) return;
+    const idx = activeSession.messages.findIndex((m) => m.id === userMsgId);
+    if (idx < 0) return;
+    const targetUser = activeSession.messages[idx];
+    if (!targetUser || targetUser.role !== 'user') return;
+    void handleSendMessage(targetUser.content, targetUser.imageAttachment, activeSession.messages.slice(0, idx));
   };
 
   if (isLocked) {
@@ -1098,293 +1098,113 @@ export default function App() {
     );
   }
 
-  const navItems: { id: WorkspaceView; label: string; icon: React.ReactNode }[] = [
-    { id: 'chat', label: 'Chat', icon: <MessageSquare className="h-4 w-4" /> },
-    { id: 'quantum-lab', label: 'Quantum Lab', icon: <Atom className="h-4 w-4" /> },
-    { id: 'security', label: 'Vault', icon: <Shield className="h-4 w-4" /> },
-    { id: 'apk-builder', label: 'Android APK', icon: <Smartphone className="h-4 w-4" /> },
-  ];
-
-  const activeNavLabel = navItems.find((n) => n.id === activeView)?.label ?? 'Vibex';
-
-  const sidebarContent = (
-    <div className="flex h-full flex-col bg-[var(--vb-surface)] text-[var(--vb-text)]">
-      {/* Brand Header */}
-      <div className="flex items-center justify-between border-b border-[var(--vb-border-subtle)] px-4 py-3.5">
-        <span className="font-display text-lg font-bold tracking-[0.14em] text-[var(--vb-accent-text)]">
-          VIBEX
-        </span>
-        <button
-          type="button"
-          onClick={handleNewSession}
-          aria-label="New Session"
-          className="inline-flex items-center gap-1 rounded-lg bg-[var(--vb-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)]"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>New</span>
-        </button>
-      </div>
-
-      {/* Primary Navigation */}
-      <nav aria-label="Primary Workspace" className="space-y-1 border-b border-[var(--vb-border-subtle)] p-3">
-        {navItems.map((item) => {
-          const active = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setActiveView(item.id);
-                setMobileMenuOpen(false);
-              }}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
-                active
-                  ? 'border border-[var(--vb-accent)]/45 bg-[var(--vb-accent-soft)] text-[var(--vb-accent-text)]'
-                  : 'border border-transparent text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]'
-              }`}
-            >
-              <span className={active ? 'text-[var(--vb-accent-text)]' : 'text-[var(--vb-muted)]'}>
-                {item.icon}
-              </span>
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Saved Sessions */}
-      <div className="flex min-h-0 flex-1 flex-col p-3">
-        <div className="mb-2 flex items-center justify-between px-1">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--vb-muted)]">
-            <Database className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
-            <span>History ({sessions.length})</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              void handleSaveCurrentSession();
-            }}
-            aria-label="Save session"
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent-soft)]"
-          >
-            {saveFeedback ? (
-              <>
-                <Check className="h-3 w-3" />
-                <span>Saved</span>
-              </>
-            ) : (
-              <>
-                <Save className="h-3 w-3" />
-                <span>Save</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        <div className="relative mb-2">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--vb-muted)]" />
-          <input
-            type="search"
-            value={sessionSearch}
-            onChange={(e) => setSessionSearch(e.target.value)}
-            placeholder="Search chats..."
-            aria-label="Search chats"
-            className="w-full rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] py-1.5 pr-2.5 pl-8 text-xs text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
-          />
-        </div>
-
-        <div
-          data-testid="encrypted-sessions-list"
-          className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5"
-        >
-          {filteredSessions.length === 0 ? (
-            <p className="px-2 py-4 text-center text-xs text-[var(--vb-muted)]">
-              No chats found.
-            </p>
-          ) : (
-            filteredSessions.map((session) => {
-              const isCurrent = session.id === activeSession?.id;
-              return (
-                <div
-                  key={session.id}
-                  className={`group flex items-center justify-between gap-1 rounded-lg border px-2.5 py-2 transition-colors ${
-                    isCurrent
-                      ? 'border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)]'
-                      : 'border-transparent hover:border-[var(--vb-border-subtle)] hover:bg-[var(--vb-elevated)]'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSessionId(session.id);
-                      setActiveView('chat');
-                      setMobileMenuOpen(false);
-                    }}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="truncate text-xs font-medium text-[var(--vb-text)]">
-                      {session.title}
-                    </div>
-                    <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--vb-muted)]">
-                      {session.messages.length} msgs
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleDeleteSession(session.id);
-                    }}
-                    aria-label={`Delete session ${session.title}`}
-                    className="rounded p-1 text-[var(--vb-muted)] opacity-70 transition-colors hover:bg-[var(--vb-danger-soft)] hover:text-[var(--vb-danger-text)] group-hover:opacity-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-
-      {/* Sidebar Account & Install Footer */}
-      <div className="space-y-2 border-t border-[var(--vb-border-subtle)] p-3">
-        <div
-          data-testid="firebase-auth-card"
-          className="rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] p-2.5"
-        >
-          {firebaseUser ? (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                {firebaseUser.photoURL ? (
-                  <img
-                    src={firebaseUser.photoURL}
-                    alt={firebaseUser.displayName || 'Account avatar'}
-                    referrerPolicy="no-referrer"
-                    className="h-7 w-7 rounded-full border border-[var(--vb-accent)]/50 object-cover"
-                  />
-                ) : (
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--vb-accent-soft)] font-mono text-xs font-bold text-[var(--vb-accent-text)]">
-                    {(firebaseUser.displayName || firebaseUser.email || 'U').slice(0, 1).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-[var(--vb-text)]">
-                    {firebaseUser.displayName || 'Vibex User'}
-                  </div>
-                  <div className="truncate font-mono text-[10px] text-[var(--vb-muted)]">
-                    {firebaseUser.email}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--vb-accent-text)]">
-                  <Cloud className="h-3 w-3" />
-                  <span>{isOnline ? (cloudSynced ? 'Synced' : 'Syncing...') : 'Offline'}</span>
-                </span>
-                <button
-                  type="button"
-                  data-testid="google-signout-btn"
-                  disabled={authBusy}
-                  onClick={() => {
-                    void handleGoogleSignOut();
-                  }}
-                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-[var(--vb-danger-text)] transition-colors hover:bg-[var(--vb-danger-soft)] disabled:opacity-50"
-                >
-                  <LogOut className="h-3 w-3" />
-                  <span>Sign out</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              data-testid="google-signin-btn"
-              disabled={authBusy || !authReady}
-              onClick={() => {
-                void handleGoogleSignIn();
-              }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--vb-border)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--vb-text)] transition-colors hover:border-[var(--vb-accent)] disabled:opacity-50"
-            >
-              <LogIn className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
-              <span>{authBusy ? 'Signing in...' : 'Sign in with Google'}</span>
-            </button>
-          )}
-          {authNotice && (
-            <p className="mt-1.5 text-[10px] leading-snug text-[var(--vb-danger-text)]">{authNotice}</p>
-          )}
-        </div>
-
-        <PWAInstallButton
-          isInstallable={pwa.isInstallable}
-          isInstalled={pwa.isInstalled}
-          isIOS={pwa.isIOS}
-          onOpenHub={openPhoneHub}
-        />
-
-        {hasPasscode && (
-          <button
-            type="button"
-            onClick={handleLockVaultNow}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] px-3 py-1.5 text-xs font-medium text-[var(--vb-danger-text)] transition-colors hover:border-[var(--vb-danger)]"
-          >
-            <Lock className="h-3.5 w-3.5" />
-            <span>Lock Vault</span>
-          </button>
-        )}
-      </div>
-    </div>
+  const activeNavLabel = MOBILE_NAV_ITEMS.find((n) => n.id === activeView)?.label ?? 'Vibex';
+  const sidebarNode = (
+    <AppSidebar
+      activeView={activeView}
+      sessions={sessions}
+      filteredSessions={filteredSessions}
+      activeSessionId={activeSession?.id}
+      sessionSearch={sessionSearch}
+      firebaseUser={firebaseUser}
+      authReady={authReady}
+      authBusy={authBusy}
+      authNotice={authNotice}
+      isOnline={isOnline}
+      cloudSynced={cloudSynced}
+      hasPasscode={hasPasscode}
+      onNewSession={handleNewSession}
+      onSelectView={(view) => {
+        setActiveView(view);
+        setMobileMenuOpen(false);
+      }}
+      onSelectSession={(id) => {
+        setActiveSessionId(id);
+        setActiveView('chat');
+        setMobileMenuOpen(false);
+      }}
+      onTogglePinSession={(id) => {
+        void handleTogglePinSession(id);
+      }}
+      onDeleteSession={(id) => {
+        void handleDeleteSession(id);
+      }}
+      onSearchChange={setSessionSearch}
+      onSignIn={() => {
+        void handleGoogleSignIn();
+      }}
+      onSignOut={() => {
+        void handleGoogleSignOut();
+      }}
+      onOpenHub={openPhoneHub}
+      onLockVault={handleLockVaultNow}
+      onCollapseSidebar={() => {
+        setSidebarCollapsed(true);
+        setMobileMenuOpen(false);
+      }}
+    />
   );
 
   return (
     <div
-      className={`relative flex h-[100dvh] w-full overflow-hidden bg-[var(--vb-bg)] text-[var(--vb-text)] transition-all ${
+      className={`relative flex h-[100dvh] w-full overflow-hidden bg-[var(--vb-bg)] text-[var(--vb-text)] transition-colors duration-200 ${
         windowBlurred ? 'blur-md select-none' : ''
       }`}
     >
-      {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-[var(--vb-border-subtle)] md:block">
-        {sidebarContent}
+      {/* Smooth Collapsible Desktop Sidebar */}
+      <aside
+        className={`hidden shrink-0 overflow-hidden border-r border-[var(--vb-border-subtle)] transition-[width,opacity] duration-200 ease-out md:block ${
+          sidebarCollapsed ? 'w-0 border-r-0 opacity-0' : 'w-[256px] opacity-100'
+        }`}
+      >
+        <div className="h-full w-[256px]">{sidebarNode}</div>
       </aside>
 
-      {/* Mobile Drawer Overlay */}
+      {/* Mobile Slide-Over Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
-          <div className="w-72 max-w-[82vw] border-r border-[var(--vb-border)] bg-[var(--vb-surface)]">
-            {sidebarContent}
+          <div className="vb-fade-up w-[272px] max-w-[82vw] border-r border-[var(--vb-border)] bg-[var(--vb-bg)]">
+            {sidebarNode}
           </div>
           <button
             type="button"
             aria-label="Close navigation menu"
             onClick={() => setMobileMenuOpen(false)}
-            className="flex-1 bg-black/60"
+            className="flex-1 bg-black/70 backdrop-blur-xs"
           />
         </div>
       )}
 
-      {/* Main Content Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile Top Bar with Bright/Dark Toggle + Themes */}
-        <header className="flex items-center justify-between gap-2 border-b border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
+        {/* Clean Mobile Top Bar */}
+        <header className="flex items-center justify-between gap-2 border-b border-[var(--vb-border-subtle)] bg-[var(--vb-bg)] px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--vb-border)] text-[var(--vb-text)]"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
-            <span className="font-display text-base font-bold tracking-[0.14em] text-[var(--vb-accent-text)]">
-              VIBEX
-            </span>
+            <div className="flex items-center gap-2">
+              <img
+                src="/assets/aistudio/vibex_grok_3d_redesigned_v_d3da4192.jpeg"
+                alt="Vibex app icon"
+                className="h-6 w-6 rounded-md object-cover"
+              />
+              <span className="text-[15px] font-semibold tracking-tight text-[var(--vb-text)]">
+                Vibex
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               data-testid="mobile-theme-mode-toggle"
               onClick={handleToggleColorMode}
               aria-label={themeState.mode === 'dark' ? 'Switch to Bright Mode' : 'Switch to Dark Mode'}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] text-[var(--vb-accent-text)]"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]"
             >
               {themeState.mode === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -1393,97 +1213,85 @@ export default function App() {
               data-testid="mobile-open-themes-btn"
               onClick={() => setThemeModalOpen(true)}
               aria-label="Open Themes"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent-text)]"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]"
             >
               <Palette className="h-4 w-4" />
             </button>
-            <PWAInstallButton
-              compact
-              isInstallable={pwa.isInstallable}
-              isInstalled={pwa.isInstalled}
-              isIOS={pwa.isIOS}
-              onOpenHub={openPhoneHub}
-            />
             <button
               type="button"
               onClick={handleNewSession}
-              aria-label="Start new session"
-              className="inline-flex h-9 items-center gap-1 rounded-lg bg-[var(--vb-accent)] px-2.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
+              aria-label="New chat"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--vb-text)] hover:bg-[var(--vb-elevated)]"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>New</span>
+              <SquarePen className="h-4 w-4" />
             </button>
           </div>
         </header>
 
-        {/* Desktop Secondary View Top Bar (gives instant Bright/Dark & Themes access in Lab/Vault/APK too) */}
+        {/* Desktop Secondary View Header */}
         {activeView !== 'chat' && (
-          <div className="hidden items-center justify-between border-b border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-6 py-2 md:flex">
-            <span className="font-display text-sm font-semibold text-[var(--vb-text)]">
-              {activeNavLabel}
-            </span>
-            <div className="flex items-center gap-1.5">
+          <div className="vb-simple-black hidden items-center justify-between border-b border-[var(--vb-border-subtle)] bg-[var(--vb-bg)] px-6 py-2.5 md:flex">
+            <span className="text-sm font-semibold text-[var(--vb-text)]">{activeNavLabel}</span>
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={handleToggleColorMode}
                 aria-label={themeState.mode === 'dark' ? 'Switch to Bright Mode' : 'Switch to Dark Mode'}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--vb-text)] transition-colors hover:border-[var(--vb-accent)]"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]"
               >
-                {themeState.mode === 'dark' ? (
-                  <>
-                    <Sun className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
-                    <span>Bright</span>
-                  </>
-                ) : (
-                  <>
-                    <Moon className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
-                    <span>Dark</span>
-                  </>
-                )}
+                {themeState.mode === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
               <button
                 type="button"
                 onClick={() => setThemeModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--vb-accent-text)] transition-colors hover:border-[var(--vb-accent)]"
+                aria-label="Open Themes"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]"
               >
-                <Palette className="h-3.5 w-3.5" />
-                <span>Themes</span>
+                <Palette className="h-4 w-4" />
               </button>
             </div>
           </div>
         )}
 
-        {/* Offline Banner */}
         {!isOnline && (
           <div
             data-testid="offline-banner"
-            className="flex items-center justify-between gap-2 border-b border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-4 py-1.5 text-xs text-[var(--vb-accent-text)]"
+            className="flex items-center justify-center gap-2 border-b border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-4 py-1.5 text-xs text-[var(--vb-muted)]"
           >
-            <div className="flex items-center gap-2">
-              <WifiOff className="h-3.5 w-3.5 shrink-0" />
-              <span>Offline Mode — Local AI Active</span>
-            </div>
+            <WifiOff className="h-3.5 w-3.5 shrink-0 text-[var(--vb-accent-text)]" />
+            <span>Offline Mode — Local AI Active</span>
           </div>
         )}
 
         <main className="min-h-0 flex-1">
           {activeView === 'chat' && activeSession && (
             <ChatWorkspace
+              activeSession={activeSession}
+              sessions={sessions}
               messages={activeSession.messages}
-              engineMode={engineMode}
+              selectedModel={selectedModel}
               reasoningLevel={reasoningLevel}
               persona={persona}
               chatStyle={chatStyle}
               enableSearch={enableSearch}
               airGappedEnforced={settings.airGappedEnforced}
-              apiConfigured={apiConfigured}
+              isOnline={isOnline}
               isStreaming={isStreaming}
               streamingStatus={streamingStatus}
               localLlmState={localLlmState}
               colorMode={themeState.mode}
+              sidebarCollapsed={sidebarCollapsed}
+              onExpandSidebar={() => setSidebarCollapsed(false)}
               onToggleColorMode={handleToggleColorMode}
               onOpenThemes={() => setThemeModalOpen(true)}
-              onChangeEngineMode={handleChangeEngineMode}
+              onOpenShareHub={() => openPhoneHub('share')}
+              showInstallBanner={!pwa.isInstalled && !pwa.installBannerDismissed}
+              isInstallable={pwa.isInstallable}
+              onQuickInstall={() => {
+                void handleQuickInstall();
+              }}
+              onDismissInstallBanner={pwa.dismissInstallBanner}
+              onSelectModel={handleSelectModel}
               onChangeReasoningLevel={setReasoningLevel}
               onChangePersona={setPersona}
               onChangeChatStyle={handleChangeChatStyle}
@@ -1492,18 +1300,25 @@ export default function App() {
                 void handleSendMessage(p, img);
               }}
               onRetryMessage={handleRetryMessage}
+              onAnswerUserMessage={handleAnswerUserMessage}
               onStopStreaming={handleStopStreaming}
-              onLoadLocalLlm={handleLoadLocalLlm}
-              onUnloadLocalLlm={handleUnloadLocalLlm}
+              onLoadLocalLlm={(choiceId?: OfflineModelChoice) => browserLlmClient.loadModel(choiceId)}
+              onUnloadLocalLlm={() => browserLlmClient.unloadModel()}
               onDisableAirGap={() => setSettings((s) => ({ ...s, airGappedEnforced: false }))}
-              onOpenCircuitInLab={handleOpenCircuitInLab}
+              onOpenCircuitInLab={(numQubits: number, gates: QuantumGateOp[]) => {
+                setExternalCircuit({ numQubits, gates, key: Date.now() });
+                setActiveView('quantum-lab');
+              }}
             />
           )}
 
           {activeView === 'quantum-lab' && (
             <QuantumLabView
               externalCircuit={externalCircuit}
-              onSendCircuitToChat={handleSendCircuitToChat}
+              onSendCircuitToChat={(prompt) => {
+                setActiveView('chat');
+                void handleSendMessage(prompt);
+              }}
             />
           )}
 
@@ -1544,18 +1359,10 @@ export default function App() {
         <nav
           aria-label="Mobile Workspace Navigation"
           data-testid="mobile-bottom-nav"
-          className="grid grid-cols-4 border-t border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] pb-[env(safe-area-inset-bottom)] md:hidden"
+          className="grid grid-cols-4 border-t border-[var(--vb-border-subtle)] bg-[var(--vb-bg)] pb-[env(safe-area-inset-bottom)] md:hidden"
         >
-          {navItems.map((item) => {
+          {MOBILE_NAV_ITEMS.map((item) => {
             const active = activeView === item.id;
-            const shortLabel =
-              item.id === 'chat'
-                ? 'Chat'
-                : item.id === 'quantum-lab'
-                  ? 'Lab'
-                  : item.id === 'security'
-                    ? 'Vault'
-                    : 'APK';
             return (
               <button
                 key={item.id}
@@ -1563,22 +1370,20 @@ export default function App() {
                 onClick={() => setActiveView(item.id)}
                 className={`flex min-h-[48px] flex-col items-center justify-center gap-1 py-1.5 text-[11px] font-medium transition-colors ${
                   active
-                    ? 'text-[var(--vb-accent-text)]'
+                    ? 'text-[var(--vb-text)]'
                     : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
                 }`}
               >
                 <span>{item.icon}</span>
-                <span>{shortLabel}</span>
+                <span>{item.shortLabel}</span>
               </button>
             );
           })}
         </nav>
 
-        {/* Persistent Bottom-Right Branding Bar */}
         <MahaddevWatermark variant="bar" />
       </div>
 
-      {/* Themes & Appearance Modal */}
       <ThemePickerModal
         open={themeModalOpen}
         themeState={themeState}
@@ -1589,7 +1394,6 @@ export default function App() {
         onResetTheme={handleResetTheme}
       />
 
-      {/* Phone Install & 100-Phone Access Hub */}
       <PhoneAccessHubModal
         open={phoneHubOpen}
         initialTab={phoneHubTab}
@@ -1597,6 +1401,7 @@ export default function App() {
         isInstallable={pwa.isInstallable}
         isInstalled={pwa.isInstalled}
         isIOS={pwa.isIOS}
+        platform={pwa.platform}
         isOnline={isOnline}
         onInstallPWA={pwa.install}
         onOpenApkBuilder={() => {
@@ -1604,7 +1409,11 @@ export default function App() {
           setMobileMenuOpen(false);
         }}
         localLlmState={localLlmState}
-        onLoadLocalLlm={handleLoadLocalLlm}
+        onLoadLocalLlm={(choiceId?: OfflineModelChoice) => browserLlmClient.loadModel(choiceId)}
+        onSelectOfflineModel={(choiceId: OfflineModelChoice) => {
+          handleSelectModel(choiceId);
+          setActiveView('chat');
+        }}
         firebaseUser={firebaseUser}
         authBusy={authBusy}
         onSignIn={handleGoogleSignIn}

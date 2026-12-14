@@ -4,6 +4,7 @@ import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { handleChatRequest, handleHealthRequest } from './src/server/chatHandler';
+import { handleTranscribeRequest, handleTtsRequest } from './src/server/audioHandler';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,7 +13,11 @@ const PORT = Number(process.env.PORT || 3000);
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '8mb' }));
+  app.use(express.json({ limit: '12mb' }));
+  app.use((_req, res, next) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
 
   app.get('/api/health', (req: Request, res: Response) => {
     handleHealthRequest(req, res);
@@ -21,6 +26,42 @@ async function startServer() {
   app.post('/api/chat', async (req: Request, res: Response) => {
     await handleChatRequest(req, res);
   });
+
+  app.post('/api/tts', async (req: Request, res: Response) => {
+    await handleTtsRequest(req, res);
+  });
+
+  app.post('/api/transcribe', async (req: Request, res: Response) => {
+    await handleTranscribeRequest(req, res);
+  });
+
+  // Guarantee /api/* never falls through to SPA HTML or Express HTML error pages
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use(
+    (
+      err: unknown,
+      req: Request,
+      res: Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith('/api/')) {
+        const status =
+          typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : 500;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unexpected server error while processing API request.';
+        res.status(status).json({ error: message });
+        return;
+      }
+      next(err);
+    }
+  );
 
   const httpServer = http.createServer(app);
 
@@ -50,6 +91,24 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
+    // Flush any previously installed dev Service Worker so unhashed Vite dev modules are never served stale
+    app.get('/dev-sw.js', (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.send(`
+self.addEventListener('install', () => { self.skipWaiting(); });
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('vibex-')).map((k) => caches.delete(k))))
+      .then(() => self.registration.unregister())
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then((clients) => { clients.forEach((c) => c.navigate(c.url)); })
+  );
+});
+`);
+    });
+
     const hmrEnabled = process.env.ENABLE_HMR === 'true';
     if (!hmrEnabled) {
       process.env.DISABLE_HMR = 'true';
@@ -105,7 +164,8 @@ export function createHotContext() {
     send() {},
   };
 }
-export class ErrorOverlay extends HTMLElement {}
+const BaseHTMLElement = typeof globalThis.HTMLElement === 'function' ? globalThis.HTMLElement : class {};
+export class ErrorOverlay extends BaseHTMLElement {}
 `);
       });
     }

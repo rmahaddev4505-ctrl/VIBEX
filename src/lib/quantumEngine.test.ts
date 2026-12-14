@@ -97,3 +97,19 @@ test('Offline local solver supports Casual vs Hyper-Focus modes, QALR solvers, a
   assert.ok(vcarRes.sources.length >= 1);
   assert.match(vcarRes.markdown, /VCAR|Syllogism|Weaken/i);
 });
+
+test('Offline solver handles CHSH inequality, Quantum Teleportation, QFT, and propositional logic truth tables', () => {
+  const chsh = solveQuantumQueryLocally('Derive the CHSH Bell inequality Tsirelson bound');
+  assert.match(chsh.markdown, /2\.8284/);
+  assert.ok(chsh.verifiedArtifacts.some((a) => a.kind === 'quantum_circuit'));
+
+  const tp = solveQuantumQueryLocally('Explain quantum teleportation protocol');
+  assert.match(tp.markdown, /no-cloning/i);
+  assert.ok(tp.verifiedArtifacts.some((a) => a.kind === 'quantum_circuit'));
+
+  const qft = solveQuantumQueryLocally('Explain Quantum Fourier Transform QFT');
+  assert.match(qft.markdown, /O\(n\^2\)/);
+
+  const logic = solveQuantumQueryLocally('Is (P -> Q) <-> (~Q -> ~P) a tautology?');
+  assert.match(logic.markdown, /TAUTOLOGY/);
+});

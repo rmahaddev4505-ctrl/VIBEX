@@ -1,5 +1,5 @@
 import React from 'react';
-import { Download, Smartphone, Users } from 'lucide-react';
+import { Download, Globe, Smartphone } from 'lucide-react';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
@@ -26,8 +26,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           compact ? 'h-9 px-2.5 text-xs' : 'w-full px-3 py-2 text-xs'
         }`}
       >
-        <Users className="h-3.5 w-3.5 shrink-0" />
-        <span>{compact ? 'Share' : 'Share (100 Phones)'}</span>
+        <Globe className="h-3.5 w-3.5 shrink-0" />
+        <span>{compact ? 'Share' : 'Share App (Everyone)'}</span>
       </button>
     );
   }
@@ -58,7 +58,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       }`}
     >
       <Smartphone className="h-3.5 w-3.5 shrink-0" />
-      <span>{compact ? 'App' : 'Phone App · 100 Phones'}</span>
+      <span>{compact ? 'App' : 'Install & Share App'}</span>
     </button>
   );
 };

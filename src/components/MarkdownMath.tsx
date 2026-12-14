@@ -65,7 +65,21 @@ function CodeBlock({
   );
 }
 
+function normalizeLatexDelimiters(md: string): string {
+  // Preserve fenced code blocks and inline code while converting \( ... \) and \[ ... \]
+  const segments = md.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg;
+      return seg
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) => `$$${inner}$$`)
+        .replace(/\\\(([^\n]*?)\\\)/g, (_m, inner: string) => `$${inner}$`);
+    })
+    .join('');
+}
+
 export const MarkdownMath: React.FC<MarkdownMathProps> = ({ content }) => {
+  const normalized = normalizeLatexDelimiters(content);
   return (
     <div className="vibex-markdown break-words">
       <ReactMarkdown
@@ -80,7 +94,7 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({ content }) => {
           },
         }}
       >
-        {content}
+        {normalized}
       </ReactMarkdown>
     </div>
   );

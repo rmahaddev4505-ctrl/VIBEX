@@ -1,6 +1,6 @@
 {
   "name": "Vibex",
   "description": "High-security quantum computing AI workspace powered by Gemini 4 Hydrogen, local 8 GB RAM offline quantum engine, AES-256-GCM encrypted vault, and Android APK project studio. Created by Mahaddev.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

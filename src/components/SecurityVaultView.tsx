@@ -13,10 +13,18 @@ import {
   BookOpen,
   Upload,
   Plus,
+  FileDown,
 } from 'lucide-react';
 import type { ChatSession, KnowledgeDocument, SecuritySettings } from '../types';
 import { computeSha256Hex } from '../lib/vaultCrypto';
 import type { StoredEncryptedSessionRecord } from '../lib/encryptedSessionDb';
+import {
+  buildChatHistoryPdfBlob,
+  buildExportFilename,
+  serializeChatHistoryJson,
+  serializeChatHistoryMarkdown,
+  triggerBlobDownload,
+} from '../lib/exportReports';
 
 interface SecurityVaultViewProps {
   settings: SecuritySettings;
@@ -68,6 +76,30 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
   const [computedHash, setComputedHash] = useState<string | null>(null);
   const [hashedLabel, setHashedLabel] = useState<string>('');
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [historyExportNotice, setHistoryExportNotice] = useState<string | null>(null);
+
+  const handleExportHistory = (format: 'pdf' | 'json' | 'md') => {
+    if (format === 'pdf') {
+      const blob = buildChatHistoryPdfBlob(sessions);
+      triggerBlobDownload(blob, buildExportFilename('vibex-chat-history', 'all', 'pdf'));
+    } else if (format === 'json') {
+      const json = serializeChatHistoryJson(sessions);
+      triggerBlobDownload(
+        new Blob([json], { type: 'application/json;charset=utf-8' }),
+        buildExportFilename('vibex-chat-history', 'all', 'json')
+      );
+    } else {
+      const md = serializeChatHistoryMarkdown(sessions);
+      triggerBlobDownload(
+        new Blob([md], { type: 'text/markdown;charset=utf-8' }),
+        buildExportFilename('vibex-chat-history', 'all', 'md')
+      );
+    }
+    setHistoryExportNotice(
+      `Exported ${sessions.length} chat session${sessions.length === 1 ? '' : 's'} as ${format.toUpperCase()}.`
+    );
+    window.setTimeout(() => setHistoryExportNotice(null), 2600);
+  };
 
   const handleSavePasscode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,15 +194,18 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
     computedHash!.toLowerCase() === expectedHash.trim().toLowerCase();
 
   return (
-    <div className="h-full overflow-y-auto bg-[#050507] px-4 py-6 pb-14 lg:px-8">
+    <div
+      data-testid="security-vault-view"
+      className="vb-simple-black h-full overflow-y-auto bg-[var(--vb-bg)] px-4 py-6 pb-14 text-[var(--vb-text)] transition-colors duration-200 lg:px-8"
+    >
       <div className="mx-auto max-w-5xl space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f1419] pb-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--vb-border-subtle)] pb-4">
           <div>
-            <p className="font-mono text-xs text-[#60a5fa]">
+            <p className="font-mono text-xs text-[var(--vb-accent-text)]">
               Web Crypto AES-256-GCM · PBKDF2-SHA256 · Encrypted Offline RAG Vault
             </p>
-            <h1 className="mt-1 font-display text-2xl font-bold text-white">
-              Security &amp; Encryption Vault
+            <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[var(--vb-text)]">
+              Library &amp; Encryption Vault
             </h1>
           </div>
 
@@ -178,7 +213,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
             type="button"
             onClick={onLockVaultNow}
             disabled={!hasPasscode}
-            className="vibex-glow-red inline-flex items-center gap-2 rounded-lg bg-[#ff1744] px-4 py-2 text-xs font-semibold text-[#050507] transition-colors hover:bg-[#ff335a] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+            className="inline-flex items-center gap-2 rounded-xl bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Lock className="h-3.5 w-3.5" />
             <span>Lock Vault Now</span>
@@ -187,21 +222,21 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
 
         {/* Cryptographic Passcode Vault & Runtime Guards */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <section className="rounded-xl border border-[#22151a] bg-[#0b0b10] p-5 lg:col-span-6">
+          <section className="rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5 lg:col-span-6">
             <div className="flex items-center gap-2.5">
-              <KeyRound className="h-4 w-4 text-[#ff1744]" />
-              <h2 className="font-display text-base font-semibold text-white">
+              <KeyRound className="h-4 w-4 text-[var(--vb-accent-text)]" />
+              <h2 className="font-display text-base font-semibold text-[var(--vb-text)]">
                 AES-256-GCM Passcode Protection
               </h2>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#98a0b0]">
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--vb-muted)]">
               Encrypt all {sessionCount} chat session{sessionCount === 1 ? '' : 's'} and custom RAG
               documents at rest using 256-bit AES-GCM with a random 128-bit salt and 96-bit IV.
             </p>
 
             <form onSubmit={handleSavePasscode} className="mt-4 space-y-3">
               <div>
-                <label htmlFor="vault-new-passcode" className="mb-1 block text-xs text-[#cfd5e2]">
+                <label htmlFor="vault-new-passcode" className="mb-1 block text-xs text-[var(--vb-text)]/85">
                   {hasPasscode ? 'New Vault Passcode' : 'Set Vault Passcode'}
                 </label>
                 <input
@@ -210,12 +245,12 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                   value={newPasscode}
                   onChange={(e) => setNewPasscode(e.target.value)}
                   placeholder="Minimum 4 characters"
-                  className="w-full rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 text-sm text-white placeholder-[#687082] outline-none focus:border-[#ff1744]"
+                  className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 text-sm text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
                 />
               </div>
 
               <div>
-                <label htmlFor="vault-confirm-passcode" className="mb-1 block text-xs text-[#cfd5e2]">
+                <label htmlFor="vault-confirm-passcode" className="mb-1 block text-xs text-[var(--vb-text)]/85">
                   Confirm Passcode
                 </label>
                 <input
@@ -224,23 +259,23 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                   value={confirmPasscode}
                   onChange={(e) => setConfirmPasscode(e.target.value)}
                   placeholder="Re-enter passcode"
-                  className="w-full rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 text-sm text-white placeholder-[#687082] outline-none focus:border-[#ff1744]"
+                  className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 text-sm text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
                 />
               </div>
 
               {passcodeMsg && (
                 <div
                   role={passcodeMsg.type === 'err' ? 'alert' : 'status'}
-                  className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
                     passcodeMsg.type === 'ok'
-                      ? 'border-[#2979ff]/45 bg-[#071224] text-[#93c5fd]'
-                      : 'border-[#ff1744]/50 bg-[#1a090d] text-[#ff8a9e]'
+                      ? 'border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] text-[var(--vb-accent-text)]'
+                      : 'border-[var(--vb-danger)]/40 bg-[var(--vb-danger-soft)] text-[var(--vb-danger-text)]'
                   }`}
                 >
                   {passcodeMsg.type === 'ok' ? (
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#60a5fa]" />
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vb-accent-text)]" />
                   ) : (
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ff1744]" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vb-danger-text)]" />
                   )}
                   <span>{passcodeMsg.text}</span>
                 </div>
@@ -249,7 +284,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
               <button
                 type="submit"
                 disabled={isSavingPasscode}
-                className="w-full rounded-lg border border-[#ff1744]/60 bg-[#1a090e] px-4 py-2 text-xs font-semibold text-[#ff6b81] transition-colors hover:bg-[#ff1744] hover:text-[#050507]"
+                className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)]"
               >
                 {isSavingPasscode
                   ? 'Deriving Key & Encrypting...'
@@ -260,22 +295,22 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
             </form>
           </section>
 
-          <section className="flex flex-col justify-between gap-4 rounded-xl border border-[#22151a] bg-[#0b0b10] p-5 lg:col-span-6">
+          <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5 lg:col-span-6">
             <div className="space-y-4">
               <div className="flex items-center gap-2.5">
-                <Shield className="h-4 w-4 text-[#60a5fa]" />
-                <h2 className="font-display text-base font-semibold text-white">
+                <Shield className="h-4 w-4 text-[var(--vb-accent-text)]" />
+                <h2 className="font-display text-base font-semibold text-[var(--vb-text)]">
                   Runtime Security Guards
                 </h2>
               </div>
 
-              <div className="flex items-start justify-between gap-4 border-b border-[#191620] pb-4">
+              <div className="flex items-start justify-between gap-4 border-b border-[var(--vb-border-subtle)] pb-4">
                 <div>
-                  <div className="flex items-center gap-2 text-sm font-medium text-white">
-                    <WifiOff className="h-4 w-4 text-[#60a5fa]" />
+                  <div className="flex items-center gap-2 text-sm font-medium text-[var(--vb-text)]">
+                    <WifiOff className="h-4 w-4 text-[var(--vb-accent-text)]" />
                     <span>Air-Gapped Network Lock</span>
                   </div>
-                  <p className="mt-1 text-xs text-[#939bad]">
+                  <p className="mt-1 text-xs text-[var(--vb-muted)]">
                     Hard-blocks outbound cloud API requests and routes all queries strictly to the
                     local offline solver and encrypted RAG engine.
                   </p>
@@ -290,27 +325,27 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                   }
                   className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
                     settings.airGappedEnforced
-                      ? 'border-[#2979ff] bg-[#2979ff]/25'
-                      : 'border-[#2d2430] bg-[#13131b]'
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent)]'
+                      : 'border-[var(--vb-border)] bg-[var(--vb-elevated)]'
                   }`}
                 >
                   <span
                     className={`inline-block h-4 w-4 rounded-full transition-transform ${
                       settings.airGappedEnforced
-                        ? 'translate-x-5.5 bg-[#60a5fa]'
-                        : 'translate-x-1 bg-[#757d8e]'
+                        ? 'translate-x-5.5 bg-[var(--vb-accent-fg)]'
+                        : 'translate-x-1 bg-[var(--vb-muted)]'
                     }`}
                   />
                 </button>
               </div>
 
-              <div className="flex items-start justify-between gap-4 border-b border-[#191620] pb-4">
+              <div className="flex items-start justify-between gap-4 border-b border-[var(--vb-border-subtle)] pb-4">
                 <div>
-                  <div className="flex items-center gap-2 text-sm font-medium text-white">
-                    <EyeOff className="h-4 w-4 text-[#ff4d6d]" />
+                  <div className="flex items-center gap-2 text-sm font-medium text-[var(--vb-text)]">
+                    <EyeOff className="h-4 w-4 text-[var(--vb-accent-text)]" />
                     <span>Anti-Shoulder Privacy Blur</span>
                   </div>
-                  <p className="mt-1 text-xs text-[#939bad]">
+                  <p className="mt-1 text-xs text-[var(--vb-muted)]">
                     Blurs the interface whenever the browser window loses focus (web counterpart to
                     Android FLAG_SECURE).
                   </p>
@@ -325,26 +360,28 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                   }
                   className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
                     settings.privacyBlurOnUnfocus
-                      ? 'border-[#ff1744] bg-[#ff1744]/25'
-                      : 'border-[#2d2430] bg-[#13131b]'
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent)]'
+                      : 'border-[var(--vb-border)] bg-[var(--vb-elevated)]'
                   }`}
                 >
                   <span
                     className={`inline-block h-4 w-4 rounded-full transition-transform ${
                       settings.privacyBlurOnUnfocus
-                        ? 'translate-x-5.5 bg-[#ff1744]'
-                        : 'translate-x-1 bg-[#757d8e]'
+                        ? 'translate-x-5.5 bg-[var(--vb-accent-fg)]'
+                        : 'translate-x-1 bg-[var(--vb-muted)]'
                     }`}
                   />
                 </button>
               </div>
             </div>
 
-            <div className="rounded-lg border border-[#3a121b] bg-[#14070a] p-3.5">
+            <div className="rounded-xl border border-[var(--vb-danger)]/35 bg-[var(--vb-danger-soft)] p-3.5">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-semibold text-[#ff6b81]">Zero-Trace Memory Wipe</div>
-                  <p className="mt-0.5 text-[11px] text-[#a88d94]">
+                  <div className="text-xs font-semibold text-[var(--vb-danger-text)]">
+                    Zero-Trace Memory Wipe
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--vb-muted)]">
                     Erases all encrypted chats, custom RAG notes, passcodes, and cryptographic salts.
                   </p>
                 </div>
@@ -352,7 +389,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmWipe(true)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#ff1744]/60 px-3 py-1.5 text-xs font-semibold text-[#ff6b81] transition-colors hover:bg-[#ff1744] hover:text-[#050507]"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--vb-danger)]/50 px-3 py-1.5 text-xs font-semibold text-[var(--vb-danger-text)] transition-colors hover:bg-[var(--vb-danger)] hover:text-white"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>Wipe Vault</span>
@@ -362,7 +399,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmWipe(false)}
-                      className="rounded px-2.5 py-1 text-xs text-[#98a0b0] hover:text-white"
+                      className="rounded-lg px-2.5 py-1 text-xs text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
                     >
                       Cancel
                     </button>
@@ -372,7 +409,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                         setConfirmWipe(false);
                         onWipeAllData();
                       }}
-                      className="rounded-lg bg-[#ff1744] px-3 py-1.5 text-xs font-semibold text-[#050507]"
+                      className="rounded-xl bg-[var(--vb-danger)] px-3 py-1.5 text-xs font-semibold text-white"
                     >
                       Confirm Wipe
                     </button>
@@ -386,16 +423,16 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
         {/* Encrypted Offline RAG Knowledge Base */}
         <section
           data-testid="rag-vault-section"
-          className="rounded-xl border border-[#22151a] bg-[#0b0b10] p-5"
+          className="rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <BookOpen className="h-4 w-4 text-[#60a5fa]" />
-              <h2 className="font-display text-base font-semibold text-white">
+              <BookOpen className="h-4 w-4 text-[var(--vb-accent-text)]" />
+              <h2 className="font-display text-base font-semibold text-[var(--vb-text)]">
                 Encrypted Offline RAG Knowledge Base
               </h2>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#2979ff]/55 bg-[#0a1a33] px-3 py-1.5 text-xs font-medium text-[#60a5fa] transition-colors hover:bg-[#2979ff] hover:text-white">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)]">
               <Upload className="h-3.5 w-3.5" />
               <span>Upload .txt / .md</span>
               <input
@@ -406,15 +443,18 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
               />
             </label>
           </div>
-          <p className="mt-1 text-xs text-[#98a0b0]">
+          <p className="mt-1 text-xs text-[var(--vb-muted)]">
             Documents stored here are chunked for offline BM25 retrieval in Local Offline Mode and
             encrypted at rest with AES-256-GCM (mirroring the Android Room + SQLCipher{' '}
-            <code className="font-mono text-[#d4dae6]">knowledge_chunks</code> pipeline).
+            <code className="rounded bg-[var(--vb-code-inline-bg)] px-1 py-0.5 font-mono text-[var(--vb-code-inline-text)]">
+              knowledge_chunks
+            </code>{' '}
+            pipeline).
           </p>
 
           <form onSubmit={handleAddRagNote} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
             <div className="md:col-span-5">
-              <label htmlFor="rag-note-title" className="mb-1 block text-xs text-[#cfd5e2]">
+              <label htmlFor="rag-note-title" className="mb-1 block text-xs text-[var(--vb-text)]/85">
                 Knowledge Note Title
               </label>
               <input
@@ -424,11 +464,11 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                 value={ragTitle}
                 onChange={(e) => setRagTitle(e.target.value)}
                 placeholder="e.g., Stabilizer Codes Lecture Notes"
-                className="w-full rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 text-xs text-white placeholder-[#687082] outline-none focus:border-[#2979ff]"
+                className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 text-xs text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
               />
             </div>
             <div className="md:col-span-3">
-              <label htmlFor="rag-note-category" className="mb-1 block text-xs text-[#cfd5e2]">
+              <label htmlFor="rag-note-category" className="mb-1 block text-xs text-[var(--vb-text)]/85">
                 Category
               </label>
               <input
@@ -437,7 +477,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                 value={ragCategory}
                 onChange={(e) => setRagCategory(e.target.value)}
                 placeholder="QALR / VCAR / Quantum"
-                className="w-full rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 text-xs text-white placeholder-[#687082] outline-none focus:border-[#2979ff]"
+                className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 text-xs text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
               />
             </div>
             <div className="flex items-end md:col-span-4">
@@ -445,14 +485,14 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                 type="submit"
                 data-testid="rag-add-note-btn"
                 disabled={isSavingRag}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#ff1744]/60 bg-[#1a090e] px-3 py-2 text-xs font-semibold text-[#ff6b81] transition-colors hover:bg-[#ff1744] hover:text-[#050507] disabled:opacity-50"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--vb-accent)] px-3 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)] disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{isSavingRag ? 'Encrypting...' : 'Encrypt & Index Note'}</span>
               </button>
             </div>
             <div className="md:col-span-12">
-              <label htmlFor="rag-note-content" className="mb-1 block text-xs text-[#cfd5e2]">
+              <label htmlFor="rag-note-content" className="mb-1 block text-xs text-[var(--vb-text)]/85">
                 Technical Content / Formulas
               </label>
               <textarea
@@ -462,7 +502,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                 value={ragContent}
                 onChange={(e) => setRagContent(e.target.value)}
                 placeholder="Paste equations, QALR shortcuts, VCAR rules, quantum circuits, or cryptography notes for offline citation..."
-                className="w-full resize-y rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 text-xs text-white placeholder-[#687082] outline-none focus:border-[#2979ff]"
+                className="w-full resize-y rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 text-xs text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
               />
             </div>
           </form>
@@ -471,7 +511,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
             <div
               role="status"
               data-testid="rag-status-message"
-              className="mt-3 rounded-lg border border-[#2979ff]/45 bg-[#071224] px-3 py-2 text-xs text-[#93c5fd]"
+              className="mt-3 rounded-xl border border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] px-3 py-2 text-xs text-[var(--vb-accent-text)]"
             >
               {ragStatus}
             </div>
@@ -479,7 +519,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
 
           <div
             data-testid="rag-documents-list"
-            className="mt-4 divide-y divide-[#181620] rounded-lg border border-[#1d1720] bg-[#07070b]"
+            className="mt-4 divide-y divide-[var(--vb-border-subtle)] rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)]"
           >
             {ragDocuments.map((doc) => (
               <div
@@ -487,10 +527,10 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                 className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium text-white">{doc.title}</div>
-                  <div className="mt-0.5 font-mono text-[11px] text-[#8d96a8]">
+                  <div className="font-medium text-[var(--vb-text)]">{doc.title}</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-[var(--vb-muted)]">
                     {doc.category} · {doc.chunks.length} chunk{doc.chunks.length === 1 ? '' : 's'} ·{' '}
-                    <span className="text-[#60a5fa]">
+                    <span className="text-[var(--vb-accent-text)]">
                       {doc.builtIn ? 'Built-In Pack' : 'AES-256-GCM Encrypted'}
                     </span>
                   </div>
@@ -502,7 +542,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                       void onDeleteRagDocument(doc.id);
                     }}
                     aria-label={`Delete RAG document ${doc.title}`}
-                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[#ff6b81] transition-colors hover:bg-[#2a0c14] hover:text-white"
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[var(--vb-danger-text)] transition-colors hover:bg-[var(--vb-danger-soft)]"
                   >
                     <Trash2 className="h-3 w-3" />
                     <span>Remove</span>
@@ -514,30 +554,35 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
         </section>
 
         {/* Model SHA-256 Tamper Verifier */}
-        <section className="rounded-xl border border-[#22151a] bg-[#0b0b10] p-5">
+        <section className="rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5">
           <div className="flex items-center gap-2.5">
-            <FileCheck2 className="h-4 w-4 text-[#60a5fa]" />
-            <h2 className="font-display text-base font-semibold text-white">
+            <FileCheck2 className="h-4 w-4 text-[var(--vb-accent-text)]" />
+            <h2 className="font-display text-base font-semibold text-[var(--vb-text)]">
               Local Model SHA-256 Integrity Verifier
             </h2>
           </div>
-          <p className="mt-1 text-xs text-[#98a0b0]">
+          <p className="mt-1 text-xs text-[var(--vb-muted)]">
             Verify any local weights file (such as{' '}
-            <code className="font-mono text-[#d4dae6]">gemma-4-E4B-it.litertlm</code>) or artifact
-            before pushing it to your 8 GB RAM Android phone, then pin its hash directly into{' '}
-            <code className="font-mono text-[#d4dae6]">VibexEngine.kt</code>.
+            <code className="rounded bg-[var(--vb-code-inline-bg)] px-1 py-0.5 font-mono text-[var(--vb-code-inline-text)]">
+              gemma-4-E4B-it.litertlm
+            </code>
+            ) or artifact before pushing it to your 8 GB RAM Android phone, then pin its hash directly into{' '}
+            <code className="rounded bg-[var(--vb-code-inline-bg)] px-1 py-0.5 font-mono text-[var(--vb-code-inline-text)]">
+              VibexEngine.kt
+            </code>
+            .
           </p>
 
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label htmlFor="model-file-hash-input" className="mb-1 block text-xs text-[#cfd5e2]">
+              <label htmlFor="model-file-hash-input" className="mb-1 block text-xs text-[var(--vb-text)]/85">
                 Select File to Hash Locally
               </label>
               <input
                 id="model-file-hash-input"
                 type="file"
                 onChange={handleFileHash}
-                className="block w-full cursor-pointer rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 text-xs text-[#cfd5e2] file:mr-3 file:rounded file:border-0 file:bg-[#1e1015] file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-[#ff6b81]"
+                className="block w-full cursor-pointer rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 text-xs text-[var(--vb-text)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--vb-accent-soft)] file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-[var(--vb-accent-text)]"
               />
               <div className="mt-2.5 flex gap-2">
                 <input
@@ -545,12 +590,12 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                   value={shaInputText}
                   onChange={(e) => setShaInputText(e.target.value)}
                   placeholder="Or enter text to compute SHA-256..."
-                  className="flex-1 rounded-lg border border-[#261820] bg-[#07070a] px-3 py-1.5 font-mono text-xs text-white placeholder-[#687082] outline-none focus:border-[#ff1744]"
+                  className="flex-1 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-1.5 font-mono text-xs text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
                 />
                 <button
                   type="button"
                   onClick={handleTextHash}
-                  className="rounded-lg border border-[#2b1d24] bg-[#13131b] px-3 py-1.5 text-xs font-medium text-white hover:border-[#2979ff]"
+                  className="rounded-xl border border-[var(--vb-border)] bg-[var(--vb-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] transition-colors hover:border-[var(--vb-accent)]"
                 >
                   Hash
                 </button>
@@ -558,7 +603,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
             </div>
 
             <div>
-              <label htmlFor="expected-sha-input" className="mb-1 block text-xs text-[#cfd5e2]">
+              <label htmlFor="expected-sha-input" className="mb-1 block text-xs text-[var(--vb-text)]/85">
                 Expected Official SHA-256 (Optional Comparison)
               </label>
               <input
@@ -567,31 +612,33 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                 value={expectedHash}
                 onChange={(e) => setExpectedHash(e.target.value)}
                 placeholder="Paste 64-char hex checksum to compare..."
-                className="w-full rounded-lg border border-[#261820] bg-[#07070a] px-3 py-2 font-mono text-xs text-white placeholder-[#687082] outline-none focus:border-[#2979ff]"
+                className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 font-mono text-xs text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
               />
             </div>
           </div>
 
           {computedHash && (
-            <div className="mt-4 rounded-lg border border-[#1d3557] bg-[#071224] p-3.5">
+            <div className="mt-4 rounded-xl border border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-mono text-[#98a0b0]">Computed ({hashedLabel}):</span>
+                <span className="font-mono text-[var(--vb-muted)]">Computed ({hashedLabel}):</span>
                 {expectedHash.trim() && (
                   <span
                     className={`font-mono font-semibold ${
-                      hashMatches ? 'text-[#60a5fa]' : 'text-[#ff4d6d]'
+                      hashMatches ? 'text-[var(--vb-accent-text)]' : 'text-[var(--vb-danger-text)]'
                     }`}
                   >
                     {hashMatches ? 'Verified Match' : 'Checksum Mismatch'}
                   </span>
                 )}
               </div>
-              <div className="mt-1.5 break-all font-mono text-xs text-[#60a5fa]">{computedHash}</div>
+              <div className="mt-1.5 break-all font-mono text-xs text-[var(--vb-accent-text)]">
+                {computedHash}
+              </div>
               <div className="mt-2.5">
                 <button
                   type="button"
                   onClick={() => onPinSha256ToApk(computedHash)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2979ff]/55 bg-[#0a1a33] px-3 py-1.5 text-xs font-medium text-[#60a5fa] transition-colors hover:bg-[#2979ff] hover:text-white"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-medium text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)]"
                 >
                   <span>Pin SHA-256 into Android APK Project</span>
                 </button>
@@ -601,34 +648,73 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
         </section>
 
         {/* Encrypted Local Database Table Inspector */}
-        <section className="rounded-xl border border-[#22151a] bg-[#0b0b10] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <Database className="h-4 w-4 text-[#60a5fa]" />
-              <h2 className="font-display text-base font-semibold text-white">
+              <Database className="h-4 w-4 text-[var(--vb-accent-text)]" />
+              <h2 className="font-display text-base font-semibold text-[var(--vb-text)]">
                 Encrypted Local Database Records
               </h2>
             </div>
-            <span className="font-mono text-xs tabular-nums text-[#60a5fa]">
-              {rawRecords.length} AES-256-GCM row{rawRecords.length === 1 ? '' : 's'} at rest
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="vault-export-history-pdf-btn"
+                onClick={() => handleExportHistory('pdf')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2.5 py-1 text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+              >
+                <FileDown className="h-3.5 w-3.5" />
+                <span>History PDF</span>
+              </button>
+              <button
+                type="button"
+                data-testid="vault-export-history-json-btn"
+                onClick={() => handleExportHistory('json')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2.5 py-1 text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+              >
+                <span>JSON</span>
+              </button>
+              <button
+                type="button"
+                data-testid="vault-export-history-md-btn"
+                onClick={() => handleExportHistory('md')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-bg)] px-2.5 py-1 text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+              >
+                <span>Markdown</span>
+              </button>
+              <span className="font-mono text-xs tabular-nums text-[var(--vb-muted)]">
+                {rawRecords.length} row{rawRecords.length === 1 ? '' : 's'}
+              </span>
+            </div>
           </div>
-          <p className="mt-1 text-xs text-[#98a0b0]">
+          {historyExportNotice && (
+            <div
+              role="status"
+              data-testid="vault-export-status"
+              className="mt-3 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-elevated)] px-3 py-2 text-xs text-[var(--vb-text)]"
+            >
+              {historyExportNotice}
+            </div>
+          )}
+          <p className="mt-1 text-xs text-[var(--vb-muted)]">
             Live inspection of persisted session rows stored in IndexedDB (matching the Android Room
-            + SQLCipher <code className="font-mono text-[#d4dae6]">chat_sessions</code> schema).
-            Only authenticated AES-256-GCM ciphertext and random IVs are written to disk.
+            + SQLCipher{' '}
+            <code className="rounded bg-[var(--vb-code-inline-bg)] px-1 py-0.5 font-mono text-[var(--vb-code-inline-text)]">
+              chat_sessions
+            </code>{' '}
+            schema). Only authenticated AES-256-GCM ciphertext and random IVs are written to disk.
           </p>
 
           {rawRecords.length === 0 ? (
-            <div className="mt-4 rounded-lg border border-[#1d1822] bg-[#07070b] p-4 text-xs text-[#8d96a8]">
-              No encrypted session rows persisted yet. Send a prompt in Quantum Chat or click Save
-              in the sidebar to write an AES-256-GCM encrypted record.
+            <div className="mt-4 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-4 text-xs text-[var(--vb-muted)]">
+              No encrypted session rows persisted yet. Send a prompt in Chat to write an AES-256-GCM
+              encrypted record.
             </div>
           ) : (
-            <div className="mt-4 overflow-x-auto rounded-lg border border-[#1d1720]">
+            <div className="mt-4 overflow-x-auto rounded-xl border border-[var(--vb-border)]">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#1f1722] bg-[#0e0e15] text-[#98a0b0]">
+                  <tr className="border-b border-[var(--vb-border)] bg-[var(--vb-elevated)] text-[var(--vb-muted)]">
                     <th className="px-3 py-2 font-medium">Decrypted Title</th>
                     <th className="px-3 py-2 font-medium">Cipher</th>
                     <th className="px-3 py-2 font-medium">Stored Ciphertext (Base64 Preview)</th>
@@ -636,22 +722,22 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                     <th className="px-3 py-2 text-right font-medium">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#17141d] bg-[#07070b]">
+                <tbody className="divide-y divide-[var(--vb-border-subtle)] bg-[var(--vb-bg)]">
                   {rawRecords.map((rec) => {
                     const matched = sessions.find((s) => s.id === rec.id);
                     return (
-                      <tr key={rec.id} className="hover:bg-[#100c12]">
-                        <td className="max-w-[200px] truncate px-3 py-2 font-medium text-white">
+                      <tr key={rec.id} className="transition-colors hover:bg-[var(--vb-elevated)]/50">
+                        <td className="max-w-[200px] truncate px-3 py-2 font-medium text-[var(--vb-text)]">
                           {matched?.title ?? rec.id}
                         </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-[#60a5fa]">
+                        <td className="px-3 py-2 font-mono text-[11px] text-[var(--vb-accent-text)]">
                           {rec.envelope.algorithm}
                         </td>
-                        <td className="max-w-[260px] truncate px-3 py-2 font-mono text-[11px] text-[#8f98ab]">
+                        <td className="max-w-[260px] truncate px-3 py-2 font-mono text-[11px] text-[var(--vb-muted)]">
                           iv:{rec.envelope.ivB64.slice(0, 10)}… ct:
                           {rec.envelope.ciphertextB64.slice(0, 26)}…
                         </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-[#cfd5e2]">
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--vb-text)]/85">
                           {rec.messageCount}
                         </td>
                         <td className="px-3 py-2 text-right">
@@ -659,7 +745,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                             type="button"
                             onClick={() => onDeleteSession(rec.id)}
                             aria-label={`Delete encrypted record ${matched?.title ?? rec.id}`}
-                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[#ff6b81] transition-colors hover:bg-[#2a0c14] hover:text-white"
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[var(--vb-danger-text)] transition-colors hover:bg-[var(--vb-danger-soft)]"
                           >
                             <Trash2 className="h-3 w-3" />
                             <span>Delete</span>

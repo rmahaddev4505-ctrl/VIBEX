@@ -13,9 +13,9 @@ export const MahaddevWatermark: React.FC<MahaddevWatermarkProps> = ({
     return (
       <footer
         data-testid="mahaddev-watermark"
-        className={`flex shrink-0 items-center justify-end border-t border-[var(--vb-border-subtle)] bg-[var(--vb-bg)] px-4 py-1.5 select-none ${className}`}
+        className={`flex shrink-0 items-center justify-end bg-[var(--vb-bg)] px-4 py-1 select-none ${className}`}
       >
-        <span className="font-mono text-[11px] font-semibold tracking-wide text-[var(--vb-accent-text)]">
+        <span className="text-[11px] font-medium tracking-tight text-[var(--vb-muted)]/80">
           Vibex - created by Mahaddev
         </span>
       </footer>
@@ -25,7 +25,7 @@ export const MahaddevWatermark: React.FC<MahaddevWatermarkProps> = ({
   return (
     <div
       data-testid="mahaddev-watermark"
-      className={`pointer-events-none fixed right-4 bottom-2.5 z-40 select-none font-mono text-[11px] font-semibold tracking-wide text-[var(--vb-accent-text)] ${className}`}
+      className={`pointer-events-none fixed right-4 bottom-2.5 z-40 select-none text-[11px] font-medium tracking-tight text-[var(--vb-muted)]/80 ${className}`}
     >
       Vibex - created by Mahaddev
     </div>

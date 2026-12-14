@@ -7,6 +7,7 @@ import type {
 } from '../types';
 import {
   analyzeMatrix,
+  analyzePropositionalLogic,
   computeCombination,
   computeDefiniteIntegral,
   computeFactorial,
@@ -21,6 +22,7 @@ import {
   solveQuadraticEquation,
 } from './mathMatrixEngine';
 import { BUILTIN_KNOWLEDGE_PACKS, searchKnowledgeBase } from './localRagEngine';
+import { solveConstraintPuzzle } from './constraintPuzzleSolver';
 
 export interface Complex {
   re: number;
@@ -80,6 +82,7 @@ export interface LocalSolverOutput {
   simulation?: QuantumSimulationResult;
   verifiedArtifacts: VerifiedArtifact[];
   sources: CitationSource[];
+  isDeterministicExact?: boolean;
 }
 
 const INV_SQRT2 = 1 / Math.SQRT2;
@@ -568,20 +571,35 @@ export function solveQuantumQueryLocally(
     };
   }
 
-  // 0b. QALR Quantitative Solvers: Quadratic Equations (ax^2 + bx + c = 0)
+  // 0a. Exact Multi-Entity Constraint & Number-Theory Puzzle Solver (CRT, Multiples, Primes, Sums, Digits)
+  const constraintSolution = solveConstraintPuzzle(trimmed);
+  if (constraintSolution) {
+    thoughtSteps.push(constraintSolution.thinkingTrace);
+    return {
+      markdown: constraintSolution.markdown,
+      thinkingTrace: thoughtSteps.join('\n'),
+      durationMs: Math.max(1, Math.round(performance.now() - start)),
+      verifiedArtifacts: artifacts,
+      sources,
+      isDeterministicExact: true,
+    };
+  }
+
+  // 0b. QALR Quantitative Solvers: Quadratic Equations (ax^2 + bx + c = 0 or ax^2 + c = 0)
   const quadMatch = trimmed.match(
-    /([+-]?\s*\d*\.?\d*)\s*x\^2\s*([+-]\s*\d*\.?\d*)\s*x\s*([+-]\s*\d+\.?\d*)\s*=\s*0/i
+    /([+-]?\s*\d*\.?\d*)\s*x\^2(?:\s*([+-]\s*\d*\.?\d*)\s*x)?\s*([+-]\s*\d+\.?\d*)\s*=\s*0/i
   );
   if (quadMatch) {
     try {
-      const parseCoeff = (raw: string) => {
+      const parseCoeff = (raw: string | undefined, emptyDefault: number) => {
+        if (raw === undefined) return emptyDefault;
         const c = raw.replace(/\s+/g, '');
         if (c === '' || c === '+') return 1;
         if (c === '-') return -1;
         return Number(c);
       };
-      const a = parseCoeff(quadMatch[1]);
-      const b = parseCoeff(quadMatch[2]);
+      const a = parseCoeff(quadMatch[1], 1);
+      const b = parseCoeff(quadMatch[2], 0);
       const c = Number(quadMatch[3].replace(/\s+/g, ''));
       const sol = solveQuadraticEquation(a, b, c);
       const expr = `${a}*x^2 + (${b})*x + (${c})`;
@@ -591,7 +609,7 @@ export function solveQuantumQueryLocally(
       thoughtSteps.push(`Quadratic ${a}x^2 + ${b}x + ${c} = 0, Δ = ${sol.discriminant}.`);
       artifacts.push({
         kind: 'math_plot',
-        title: `${a}x² + ${b}x + ${c} = 0`,
+        title: `${a}x² ${b !== 0 ? `${b >= 0 ? '+' : '-'} ${Math.abs(b)}x ` : ''}${c >= 0 ? '+' : '-'} ${Math.abs(c)} = 0`,
         expression: expr,
         evaluatedAtX: sol.vertex.x,
         evaluatedValue: sol.vertex.y,
@@ -600,9 +618,10 @@ export function solveQuantumQueryLocally(
         points,
       });
 
+      const bTermTex = b === 0 ? '' : ` ${b >= 0 ? '+' : '-'} ${Math.abs(b)}x`;
       return {
         markdown: [
-          `$$${a}x^2 ${b >= 0 ? '+' : '-'} ${Math.abs(b)}x ${c >= 0 ? '+' : '-'} ${Math.abs(c)} = 0$$`,
+          `$$${a === 1 ? '' : a === -1 ? '-' : a}x^2${bTermTex} ${c >= 0 ? '+' : '-'} ${Math.abs(c)} = 0$$`,
           `- **Roots:** $x \\in \\{${sol.roots.join(',\\; ')}\\}$`,
           `- **Discriminant:** $\\Delta = ${sol.discriminant}$ · **Vertex:** $(${sol.vertex.x},\\; ${sol.vertex.y})$`,
         ].join('\n'),
@@ -610,6 +629,7 @@ export function solveQuantumQueryLocally(
         durationMs: Math.max(1, Math.round(performance.now() - start)),
         verifiedArtifacts: artifacts,
         sources,
+        isDeterministicExact: true,
       };
     } catch {
       // fall through
@@ -919,6 +939,101 @@ export function solveQuantumQueryLocally(
   }
 
   // 4. Canonical Quantum Computing Solvers
+  if (q.includes('chsh') || q.includes('tsirelson') || (q.includes('bell') && q.includes('inequalit'))) {
+    const preset = QUANTUM_CIRCUIT_PRESETS[0];
+    const ops = preset.gates.map((g, idx) => ({ ...g, id: `chsh-${idx}` }));
+    const sim = simulateQuantumCircuit(preset.numQubits, ops);
+    thoughtSteps.push('Evaluated CHSH Bell inequality: classical bound |S| <= 2 vs quantum Tsirelson bound 2*sqrt(2).');
+    artifacts.push({
+      kind: 'quantum_circuit',
+      title: 'CHSH Maximally Entangled Pair |Φ+⟩',
+      numQubits: preset.numQubits,
+      gates: ops,
+      simulation: sim,
+    });
+
+    const markdown = [
+      '$$S = E(a,b) - E(a,b\') + E(a\',b) + E(a\',b\')$$',
+      '- **Local Hidden Variable Bound:** $|S| \\le 2$',
+      '- **Quantum Tsirelson Bound ($|\\Phi^+\\rangle$):** $S_{\\max} = 2\\sqrt{2} \\approx \\mathbf{2.8284}$ (violating local realism at angles $0, \\tfrac{\\pi}{2}$ and $\\tfrac{\\pi}{4}, \\tfrac{3\\pi}{4}$).',
+    ].join('\n');
+
+    return {
+      markdown,
+      thinkingTrace: thoughtSteps.join('\n'),
+      durationMs: Math.max(1, Math.round(performance.now() - start)),
+      simulation: sim,
+      verifiedArtifacts: artifacts,
+      sources,
+    };
+  }
+
+  if (q.includes('teleport')) {
+    const ops: QuantumGateOp[] = [
+      { id: 'tp-0', gate: 'H', target: 1 },
+      { id: 'tp-1', gate: 'CNOT', control: 1, target: 2 },
+      { id: 'tp-2', gate: 'CNOT', control: 0, target: 1 },
+      { id: 'tp-3', gate: 'H', target: 0 },
+    ];
+    const sim = simulateQuantumCircuit(3, ops);
+    thoughtSteps.push('Simulated 3-qubit Quantum Teleportation pre-measurement unitary.');
+    artifacts.push({
+      kind: 'quantum_circuit',
+      title: 'Quantum Teleportation (Pre-Measurement)',
+      numQubits: 3,
+      gates: ops,
+      simulation: sim,
+    });
+
+    const markdown = [
+      '$$|\\psi\\rangle_0|\\Phi^+\\rangle_{12} \\xrightarrow{\\text{CNOT}_{0\\to 1},\\, H_0} \\frac{1}{2}\\sum_{m_0,m_1\\in\\{0,1\\}} |m_0 m_1\\rangle_{01} \\otimes (X^{m_1} Z^{m_0}|\\psi\\rangle)_2$$',
+      '1. Share Bell pair $|\\Phi^+\\rangle_{12}$ between Alice ($q_1$) and Bob ($q_2$).',
+      '2. Alice applies $\\text{CNOT}_{0\\to 1}$ then $H_0$ and measures $(m_0, m_1)$ (2 classical bits).',
+      '3. Bob applies correction $Z^{m_0} X^{m_1}$ to recover $|\\psi\\rangle$ exactly with zero no-cloning violation.',
+    ].join('\n');
+
+    return {
+      markdown,
+      thinkingTrace: thoughtSteps.join('\n'),
+      durationMs: Math.max(1, Math.round(performance.now() - start)),
+      simulation: sim,
+      verifiedArtifacts: artifacts,
+      sources,
+    };
+  }
+
+  if (q.includes('qft') || q.includes('quantum fourier')) {
+    const ops: QuantumGateOp[] = [
+      { id: 'qft-0', gate: 'H', target: 0 },
+      { id: 'qft-1', gate: 'CZ', control: 1, target: 0 },
+      { id: 'qft-2', gate: 'H', target: 1 },
+      { id: 'qft-3', gate: 'SWAP', control: 0, target: 1 },
+    ];
+    const sim = simulateQuantumCircuit(2, ops);
+    thoughtSteps.push('Evaluated n-qubit QFT definition and 2-qubit circuit.');
+    artifacts.push({
+      kind: 'quantum_circuit',
+      title: '2-Qubit Quantum Fourier Transform (QFT)',
+      numQubits: 2,
+      gates: ops,
+      simulation: sim,
+    });
+
+    const markdown = [
+      '$$\\text{QFT}|x\\rangle = \\frac{1}{\\sqrt{2^n}} \\sum_{k=0}^{2^n-1} e^{2\\pi i x k / 2^n} |k\\rangle$$',
+      '- **Gate complexity:** $O(n^2)$ using Hadamard + controlled phase rotations $R_m$ + bit-reversal SWAPs (vs $O(n 2^n)$ classical FFT).',
+    ].join('\n');
+
+    return {
+      markdown,
+      thinkingTrace: thoughtSteps.join('\n'),
+      durationMs: Math.max(1, Math.round(performance.now() - start)),
+      simulation: sim,
+      verifiedArtifacts: artifacts,
+      sources,
+    };
+  }
+
   if (q.includes('bell') || q.includes('epr') || q.includes('entangle')) {
     const preset = QUANTUM_CIRCUIT_PRESETS[0];
     const ops = preset.gates.map((g, idx) => ({ ...g, id: `local-${idx}` }));
@@ -1060,6 +1175,48 @@ export function solveQuantumQueryLocally(
     };
   }
 
+  // 4b. Propositional Logic Truth Table / Tautology Verifier
+  const hasLogicConnective = /(?:<->|<=>|->|=>|∧|∨|¬|⊕|⇔|↔|⇒|\btautology\b|\btruth\s+table\b)/i.test(trimmed);
+  if (hasLogicConnective) {
+    const extractedFormula = trimmed
+      .replace(/^(?:is|check|verify|evaluate|truth\s+table\s+(?:for|of)?|is\s+the\s+formula)\s+/i, '')
+      .replace(/\s+(?:a\s+tautology|a\s+contradiction|satisfiable)\??$/i, '')
+      .replace(/\?+$/, '')
+      .trim();
+    if (extractedFormula.length >= 3 && extractedFormula.length <= 120) {
+      try {
+        const analysis = analyzePropositionalLogic(extractedFormula);
+        if (analysis.variables.length >= 1) {
+          thoughtSteps.push(
+            `Evaluated ${analysis.totalRows} truth-table rows for "${analysis.formula}" -> ${analysis.classification}.`
+          );
+          const header = `| ${analysis.variables.join(' | ')} | Result |`;
+          const sep = `| ${analysis.variables.map(() => '---').join(' | ')} | --- |`;
+          const rows = analysis.truthTable.slice(0, 16).map((row) => {
+            const vals = analysis.variables.map((v) => (row.assignment[v] ? 'T' : 'F'));
+            return `| ${vals.join(' | ')} | **${row.value ? 'T' : 'F'}** |`;
+          });
+          return {
+            markdown: [
+              `**Classification:** **${analysis.classification.toUpperCase()}** (${analysis.trueRows}/${analysis.totalRows} true rows)`,
+              '',
+              header,
+              sep,
+              ...rows,
+            ].join('\n'),
+            thinkingTrace: thoughtSteps.join('\n'),
+            durationMs: Math.max(1, Math.round(performance.now() - start)),
+            verifiedArtifacts: artifacts,
+            sources,
+            isDeterministicExact: true,
+          };
+        }
+      } catch {
+        // fall through
+      }
+    }
+  }
+
   // 5. Direct numeric evaluation
   const calcMatch = query.match(/^(?:calc(?:ulate)?|eval(?:uate)?|compute|solve|=)\s+(.+)$/i);
   const candidateExpr = calcMatch ? calcMatch[1].trim() : /^[0-9()+\-*/^.,\s]+$/.test(query.trim()) ? query.trim() : null;
@@ -1074,6 +1231,7 @@ export function solveQuantumQueryLocally(
           durationMs: Math.max(1, Math.round(performance.now() - start)),
           verifiedArtifacts: artifacts,
           sources,
+          isDeterministicExact: true,
         };
       }
     } catch {
@@ -1110,8 +1268,8 @@ export function solveQuantumQueryLocally(
   thoughtSteps.push('No offline solver or note matched.');
   const fallbackMd =
     chatStyle === 'hyper-focus'
-      ? `No offline solver match for *"${trimmed}"*. Load **Qwen2.5** above or switch to **Gemini**.`
-      : `No saved offline answer for *"${trimmed}"*. Tap **Load Qwen2.5** above for offline chat, or switch to **Gemini**.`;
+      ? `No offline solver match for *"${trimmed}"*. Load a local AI model (**Qwen3 Thinking**, **DeepSeek-R1**, or **Gemma 3**) from the model menu for full offline answers, or reconnect for **Gemini 4 Hydrogen**.`
+      : `No saved offline answer for *"${trimmed}"* yet. Pick a 100% free local model (**Qwen3 4B Thinking**, **Qwen3 1.7B**, or **Gemma 3**) from the model menu and tap **Load** to chat completely offline, or reconnect for **Gemini 4 Hydrogen**.`;
 
   return {
     markdown: fallbackMd,

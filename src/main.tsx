@@ -41,12 +41,31 @@ window.addEventListener(
   true
 );
 
-// Register PWA Service Worker for full offline phone support
+// Register PWA Service Worker only in production builds; in dev mode, evict any stale dev-sw.js cache
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  try {
-    registerSW({ immediate: true });
-  } catch {
-    // Service worker registration skipped in restricted preview contexts
+  if (import.meta.env.PROD) {
+    try {
+      registerSW({ immediate: true });
+    } catch {
+      // Service worker registration skipped in restricted preview contexts
+    }
+  } else {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((k) => k.startsWith('vibex-app-') || k.startsWith('vibex-pages-') || k.startsWith('workbox-'))
+              .map((k) => caches.delete(k))
+          )
+        )
+        .catch(() => {});
+    }
   }
 }
 

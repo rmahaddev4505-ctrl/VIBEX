@@ -708,3 +708,318 @@ export function factorizeInteger(n: number): number[] {
   return factors;
 }
 
+export interface PropositionalLogicAnalysis {
+  formula: string;
+  variables: string[];
+  classification: 'tautology' | 'contradiction' | 'contingency';
+  trueRows: number;
+  totalRows: number;
+  truthTable: { assignment: Record<string, boolean>; value: boolean }[];
+  comparedWith?: string;
+  isEquivalent?: boolean;
+  counterexample?: Record<string, boolean> | null;
+}
+
+interface LogicToken {
+  type: 'var' | 'const' | 'not' | 'and' | 'or' | 'xor' | 'implies' | 'iff' | 'lparen' | 'rparen';
+  value: string;
+}
+
+function tokenizeLogicFormula(formula: string): LogicToken[] {
+  const s = formula
+    .replace(/<->|<=>|⇔|↔|\biff\b/gi, ' ⇔ ')
+    .replace(/->|=>|⇒|→|\bimplies\b/gi, ' ⇒ ')
+    .replace(/&&|∧|&|\band\b/gi, ' & ')
+    .replace(/\|\||∨|\||\bor\b/gi, ' | ')
+    .replace(/⊕|\bxor\b|\^/gi, ' ^ ')
+    .replace(/¬|~|!|\bnot\b/gi, ' ! ')
+    .trim();
+
+  const tokens: LogicToken[] = [];
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '(') {
+      tokens.push({ type: 'lparen', value: '(' });
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      tokens.push({ type: 'rparen', value: ')' });
+      i++;
+      continue;
+    }
+    if (ch === '⇔') {
+      tokens.push({ type: 'iff', value: '<=>' });
+      i++;
+      continue;
+    }
+    if (ch === '⇒') {
+      tokens.push({ type: 'implies', value: '=>' });
+      i++;
+      continue;
+    }
+    if (ch === '!') {
+      tokens.push({ type: 'not', value: '!' });
+      i++;
+      continue;
+    }
+    if (ch === '&') {
+      tokens.push({ type: 'and', value: '&' });
+      i++;
+      continue;
+    }
+    if (ch === '|') {
+      tokens.push({ type: 'or', value: '|' });
+      i++;
+      continue;
+    }
+    if (ch === '^') {
+      tokens.push({ type: 'xor', value: '^' });
+      i++;
+      continue;
+    }
+    if (/[a-zA-Z0-9_]/.test(ch)) {
+      let ident = '';
+      while (i < s.length && /[a-zA-Z0-9_]/.test(s[i])) {
+        ident += s[i++];
+      }
+      const upper = ident.toUpperCase();
+      if (upper === 'TRUE' || upper === '1' || upper === 'T') {
+        tokens.push({ type: 'const', value: '1' });
+      } else if (upper === 'FALSE' || upper === '0' || upper === 'F') {
+        tokens.push({ type: 'const', value: '0' });
+      } else {
+        tokens.push({ type: 'var', value: upper });
+      }
+      continue;
+    }
+    throw new Error(`Unsupported logic symbol "${ch}".`);
+  }
+  return tokens;
+}
+
+function evaluateLogicTokens(tokens: LogicToken[], env: Record<string, boolean>): boolean {
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  function parseIff(): boolean {
+    let left = parseImplies();
+    while (peek()?.type === 'iff') {
+      consume();
+      const right = parseImplies();
+      left = left === right;
+    }
+    return left;
+  }
+
+  function parseImplies(): boolean {
+    const left = parseOr();
+    if (peek()?.type === 'implies') {
+      consume();
+      const right = parseImplies(); // right-associative
+      return !left || right;
+    }
+    return left;
+  }
+
+  function parseOr(): boolean {
+    let left = parseXor();
+    while (peek()?.type === 'or') {
+      consume();
+      const right = parseXor();
+      left = left || right;
+    }
+    return left;
+  }
+
+  function parseXor(): boolean {
+    let left = parseAnd();
+    while (peek()?.type === 'xor') {
+      consume();
+      const right = parseAnd();
+      left = left !== right;
+    }
+    return left;
+  }
+
+  function parseAnd(): boolean {
+    let left = parseNot();
+    while (peek()?.type === 'and') {
+      consume();
+      const right = parseNot();
+      left = left && right;
+    }
+    return left;
+  }
+
+  function parseNot(): boolean {
+    if (peek()?.type === 'not') {
+      consume();
+      return !parseNot();
+    }
+    return parseAtom();
+  }
+
+  function parseAtom(): boolean {
+    const tok = peek();
+    if (!tok) throw new Error('Unexpected end of logic formula.');
+    if (tok.type === 'const') {
+      consume();
+      return tok.value === '1';
+    }
+    if (tok.type === 'var') {
+      consume();
+      return Boolean(env[tok.value]);
+    }
+    if (tok.type === 'lparen') {
+      consume();
+      const val = parseIff();
+      if (peek()?.type !== 'rparen') {
+        throw new Error('Missing closing parenthesis ")" in logic formula.');
+      }
+      consume();
+      return val;
+    }
+    throw new Error(`Unexpected logic token "${tok.value}".`);
+  }
+
+  const result = parseIff();
+  if (pos < tokens.length) {
+    throw new Error(`Unexpected trailing logic token "${tokens[pos].value}".`);
+  }
+  return result;
+}
+
+/**
+ * Deterministic propositional logic truth-table & logical-equivalence analyzer.
+ * Supports up to 6 variables (64 truth-table rows) safely without eval().
+ */
+export function analyzePropositionalLogic(
+  formula: string,
+  compareWith?: string
+): PropositionalLogicAnalysis {
+  const tokensA = tokenizeLogicFormula(formula);
+  if (tokensA.length === 0) throw new Error('Logic formula is empty.');
+  const tokensB = compareWith && compareWith.trim() ? tokenizeLogicFormula(compareWith) : null;
+
+  const varSet = new Set<string>();
+  for (const t of tokensA) {
+    if (t.type === 'var') varSet.add(t.value);
+  }
+  if (tokensB) {
+    for (const t of tokensB) {
+      if (t.type === 'var') varSet.add(t.value);
+    }
+  }
+
+  const variables = Array.from(varSet).sort();
+  if (variables.length > 6) {
+    throw new Error('Truth-table verifier supports up to 6 distinct propositional variables.');
+  }
+
+  const totalRows = 1 << variables.length;
+  const truthTable: { assignment: Record<string, boolean>; value: boolean }[] = [];
+  let trueRows = 0;
+  let isEquivalent = tokensB ? true : undefined;
+  let counterexample: Record<string, boolean> | null | undefined = tokensB ? null : undefined;
+
+  for (let mask = 0; mask < totalRows; mask++) {
+    const assignment: Record<string, boolean> = {};
+    for (let i = 0; i < variables.length; i++) {
+      // Standard truth-table order: T before F
+      const bit = (mask >> (variables.length - 1 - i)) & 1;
+      assignment[variables[i]] = bit === 0;
+    }
+    const valA = evaluateLogicTokens(tokensA, assignment);
+    if (valA) trueRows++;
+    truthTable.push({ assignment, value: valA });
+
+    if (tokensB) {
+      const valB = evaluateLogicTokens(tokensB, assignment);
+      if (valA !== valB && isEquivalent) {
+        isEquivalent = false;
+        counterexample = assignment;
+      }
+    }
+  }
+
+  const classification: 'tautology' | 'contradiction' | 'contingency' =
+    trueRows === totalRows ? 'tautology' : trueRows === 0 ? 'contradiction' : 'contingency';
+
+  return {
+    formula: formula.trim(),
+    variables,
+    classification,
+    trueRows,
+    totalRows,
+    truthTable,
+    ...(compareWith && compareWith.trim()
+      ? { comparedWith: compareWith.trim(), isEquivalent, counterexample }
+      : {}),
+  };
+}
+
+export interface BayesResult {
+  priorA: number;
+  likelihoodBGivenA: number;
+  falsePositiveBGivenNotA: number;
+  evidenceB: number;
+  posteriorAGivenB: number;
+  posteriorNotAGivenB: number;
+}
+
+export function computeBayesTheorem(
+  priorA: number,
+  likelihoodBGivenA: number,
+  falsePositiveBGivenNotA: number
+): BayesResult {
+  if (
+    priorA < 0 ||
+    priorA > 1 ||
+    likelihoodBGivenA < 0 ||
+    likelihoodBGivenA > 1 ||
+    falsePositiveBGivenNotA < 0 ||
+    falsePositiveBGivenNotA > 1
+  ) {
+    throw new Error('All Bayes probabilities must lie in [0, 1].');
+  }
+  const evidenceB = likelihoodBGivenA * priorA + falsePositiveBGivenNotA * (1 - priorA);
+  if (evidenceB <= 0) {
+    throw new Error('Total evidence P(B) is zero; posterior P(A|B) is undefined.');
+  }
+  const posteriorAGivenB = (likelihoodBGivenA * priorA) / evidenceB;
+  return {
+    priorA,
+    likelihoodBGivenA,
+    falsePositiveBGivenNotA,
+    evidenceB: Number(evidenceB.toFixed(8)),
+    posteriorAGivenB: Number(posteriorAGivenB.toFixed(8)),
+    posteriorNotAGivenB: Number((1 - posteriorAGivenB).toFixed(8)),
+  };
+}
+
+export function computeModularPow(base: number, exponent: number, modulus: number): string {
+  const m = BigInt(Math.floor(modulus));
+  if (m <= 0n) throw new Error('Modulus must be a positive integer.');
+  const eRaw = Math.floor(exponent);
+  if (eRaw < 0) throw new Error('Exponent must be a non-negative integer.');
+  let b = ((BigInt(Math.floor(base)) % m) + m) % m;
+  let e = BigInt(eRaw);
+  let res = 1n % m;
+  while (e > 0n) {
+    if ((e & 1n) === 1n) {
+      res = (res * b) % m;
+    }
+    b = (b * b) % m;
+    e >>= 1n;
+  }
+  return res.toString();
+}
+
+

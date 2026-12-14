@@ -17,7 +17,9 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 
 export const PUBLIC_SHARED_APP_URL =
   'https://ais-pre-dljirxh2vn77rwfroxc3ms-604092859614.asia-southeast1.run.app';
-export const DEFAULT_MAX_PHONES = 100;
+export const DEFAULT_MAX_DEVICES = 1_000_000;
+export const DEFAULT_MAX_PHONES = DEFAULT_MAX_DEVICES;
+export const UNLIMITED_PASS_CODE = 'VIBEX-PUBLIC';
 export const MAX_PASS_LABEL_LEN = 80;
 export const MAX_DEVICE_LABEL_LEN = 80;
 
@@ -76,7 +78,7 @@ function toMillis(value: unknown, fallback: number): number {
 export function sanitizePassCode(raw: string): string {
   const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
   if (PASS_CODE_REGEX.test(cleaned)) return cleaned;
-  return 'VIBEX-100-PHONES';
+  return UNLIMITED_PASS_CODE;
 }
 
 export function generatePassCode(prefix = 'VIBEX'): string {
@@ -93,8 +95,8 @@ export function generatePassCode(prefix = 'VIBEX'): string {
 }
 
 export function clampMaxDevices(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_MAX_PHONES;
-  return Math.max(1, Math.min(DEFAULT_MAX_PHONES, Math.floor(value)));
+  if (!Number.isFinite(value)) return DEFAULT_MAX_DEVICES;
+  return Math.max(1, Math.min(DEFAULT_MAX_DEVICES, Math.floor(value)));
 }
 
 export function detectPhonePlatform(): PhonePlatform {
@@ -266,11 +268,11 @@ function mapPassDoc(id: string, data: Record<string, unknown>): PhoneAccessPassR
   return {
     code: typeof data.code === 'string' ? data.code : id,
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : '',
-    label: typeof data.label === 'string' ? data.label : 'Vibex 100-Phone Access',
-    maxDevices: clampMaxDevices(typeof data.maxDevices === 'number' ? data.maxDevices : DEFAULT_MAX_PHONES),
+    label: typeof data.label === 'string' ? data.label : 'Vibex Open Public Access',
+    maxDevices: clampMaxDevices(typeof data.maxDevices === 'number' ? data.maxDevices : DEFAULT_MAX_DEVICES),
     activeDevices:
       typeof data.activeDevices === 'number' && Number.isFinite(data.activeDevices)
-        ? Math.max(0, Math.min(DEFAULT_MAX_PHONES, Math.floor(data.activeDevices)))
+        ? Math.max(0, Math.min(DEFAULT_MAX_DEVICES, Math.floor(data.activeDevices)))
         : 0,
     status: data.status === 'paused' ? 'paused' : 'active',
     lastDeviceId: typeof data.lastDeviceId === 'string' ? data.lastDeviceId : '',
@@ -285,14 +287,17 @@ function mapDeviceDoc(id: string, data: Record<string, unknown>): PhoneDeviceSlo
     deviceId: typeof data.deviceId === 'string' ? data.deviceId : id,
     passCode: typeof data.passCode === 'string' ? data.passCode : '',
     userId: typeof data.userId === 'string' ? data.userId : '',
-    deviceLabel: typeof data.deviceLabel === 'string' ? data.deviceLabel : 'Phone Device',
+    deviceLabel: typeof data.deviceLabel === 'string' ? data.deviceLabel : 'Vibex Device',
     platform:
       data.platform === 'android' || data.platform === 'ios' || data.platform === 'desktop'
         ? data.platform
         : 'android',
     installedAsPwa: Boolean(data.installedAsPwa),
     offlineReady: Boolean(data.offlineReady),
-    slotNumber: typeof data.slotNumber === 'number' ? Math.max(1, Math.min(100, Math.floor(data.slotNumber))) : 1,
+    slotNumber:
+      typeof data.slotNumber === 'number'
+        ? Math.max(1, Math.min(DEFAULT_MAX_DEVICES, Math.floor(data.slotNumber)))
+        : 1,
     createdAt: toMillis(data.createdAt, now),
     updatedAt: toMillis(data.updatedAt, now),
   };
@@ -330,8 +335,8 @@ export async function createPhoneAccessPass(
   options?: { code?: string; label?: string; maxDevices?: number }
 ): Promise<PhoneAccessPassRecord> {
   const safeCode = options?.code ? sanitizePassCode(options.code) : generatePassCode('VIBEX');
-  const safeLabel = (options?.label?.trim() || 'Vibex 100-Phone Access').slice(0, MAX_PASS_LABEL_LEN);
-  const safeMax = clampMaxDevices(options?.maxDevices ?? DEFAULT_MAX_PHONES);
+  const safeLabel = (options?.label?.trim() || 'Vibex Open Public Access').slice(0, MAX_PASS_LABEL_LEN);
+  const safeMax = clampMaxDevices(options?.maxDevices ?? DEFAULT_MAX_DEVICES);
   const path = `accessPasses/${safeCode}`;
   const ref = doc(db, 'accessPasses', safeCode);
 

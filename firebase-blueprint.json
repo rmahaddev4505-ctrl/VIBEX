@@ -176,7 +176,7 @@
     },
     "PhoneAccessPass": {
       "title": "PhoneAccessPass",
-      "description": "Shareable mobile access pass allowing up to 100 phones to enroll, install Vibex offline, and sync.",
+      "description": "Open shareable public access pass supporting unlimited users and devices (up to 1,000,000 tracked slots) to install Vibex offline and sync.",
       "type": "object",
       "properties": {
         "code": {
@@ -197,20 +197,20 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80,
-          "description": "Human-readable name for the phone group."
+          "description": "Human-readable name for the open access link."
         },
         "maxDevices": {
           "type": "number",
-          "description": "Maximum allowed phones for this access pass (1 to 100)."
+          "description": "Maximum tracked devices for this access pass (1 to 1,000,000)."
         },
         "activeDevices": {
           "type": "number",
-          "description": "Current number of enrolled phone slots (0 to maxDevices)."
+          "description": "Current number of enrolled device slots (0 to maxDevices)."
         },
         "status": {
           "type": "string",
           "enum": ["active", "paused"],
-          "description": "Whether new phones can currently claim a slot on this pass."
+          "description": "Whether new devices can currently register on this pass."
         },
         "lastDeviceId": {
           "type": "string",
@@ -243,7 +243,7 @@
     },
     "PhoneDeviceSlot": {
       "title": "PhoneDeviceSlot",
-      "description": "Individual registered phone device occupying one slot (1..100) under a PhoneAccessPass.",
+      "description": "Individual registered device occupying a slot (1..1,000,000) under an open PhoneAccessPass.",
       "type": "object",
       "properties": {
         "deviceId": {
@@ -251,7 +251,7 @@
           "minLength": 6,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Unique local phone identifier matching the document ID."
+          "description": "Unique local device identifier matching the document ID."
         },
         "passCode": {
           "type": "string",
@@ -265,7 +265,7 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Authenticated user UID that enrolled this phone."
+          "description": "Authenticated user UID that enrolled this device."
         },
         "deviceLabel": {
           "type": "string",
@@ -280,20 +280,20 @@
         },
         "installedAsPwa": {
           "type": "boolean",
-          "description": "Whether Vibex is installed as a standalone home-screen app on this phone."
+          "description": "Whether Vibex is installed as a standalone home-screen app on this device."
         },
         "offlineReady": {
           "type": "boolean",
-          "description": "Whether offline Service Worker or local AI weights are cached on this phone."
+          "description": "Whether offline Service Worker or local AI weights are cached on this device."
         },
         "slotNumber": {
           "type": "number",
-          "description": "Assigned phone seat number (1 to 100)."
+          "description": "Assigned device registration number (1 to 1,000,000)."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when this phone claimed its slot."
+          "description": "Server timestamp when this device registered."
         },
         "updatedAt": {
           "type": "string",
@@ -330,11 +330,11 @@
     },
     "/accessPasses/{passCode}": {
       "schema": { "$ref": "#/entities/PhoneAccessPass" },
-      "description": "100-phone shareable access passes with atomic slot counting."
+      "description": "Open shareable public access passes supporting unlimited users with atomic device counting."
     },
     "/accessPasses/{passCode}/devices/{deviceId}": {
       "schema": { "$ref": "#/entities/PhoneDeviceSlot" },
-      "description": "Enrolled phones occupying slots 1..100 under a PhoneAccessPass."
+      "description": "Registered devices under an open PhoneAccessPass."
     }
   }
 }

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Atom, ArrowUpRight, Grid3x3, TrendingUp } from 'lucide-react';
+import { CheckCircle2, Atom, ArrowUpRight, Grid3x3, TrendingUp, FileDown } from 'lucide-react';
 import type {
   MathPlotArtifact,
   MatrixArtifact,
@@ -7,6 +7,11 @@ import type {
   VerifiedArtifact,
 } from '../types';
 import type { QuantumGateOp } from '../lib/quantumEngine';
+import {
+  buildExportFilename,
+  buildQuantumCircuitPdfBlob,
+  triggerBlobDownload,
+} from '../lib/exportReports';
 
 interface InlineVerifiedArtifactProps {
   artifact: VerifiedArtifact;
@@ -39,16 +44,39 @@ const QuantumArtifactCard: React.FC<{
           </span>
         </div>
 
-        {onOpenCircuitInLab && (
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => onOpenCircuitInLab(numQubits, gates)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)]"
+            data-testid="artifact-export-pdf-btn"
+            onClick={() => {
+              const blob = buildQuantumCircuitPdfBlob({
+                title: artifact.title,
+                numQubits,
+                gates,
+                result: simulation,
+              });
+              triggerBlobDownload(
+                blob,
+                buildExportFilename('vibex-quantum-circuit', artifact.title, 'pdf')
+              );
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-surface)] px-2 py-1 text-[11px] font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
           >
-            <span>Open in Lab</span>
-            <ArrowUpRight className="h-3 w-3" />
+            <FileDown className="h-3 w-3" />
+            <span>Export PDF</span>
           </button>
-        )}
+
+          {onOpenCircuitInLab && (
+            <button
+              type="button"
+              onClick={() => onOpenCircuitInLab(numQubits, gates)}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--vb-accent-text)] transition-colors hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)]"
+            >
+              <span>Open in Lab</span>
+              <ArrowUpRight className="h-3 w-3" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Compact SVG Wire Diagram */}

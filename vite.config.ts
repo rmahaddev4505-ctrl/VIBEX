@@ -14,7 +14,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         useCredentials: true,
         includeAssets: [
-          'icon.svg',
+          'favicon.ico',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
@@ -26,8 +26,8 @@ export default defineConfig(() => {
           short_name: 'Vibex',
           description:
             'Offline-ready mobile AI for QALR, VCAR, quantum physics, and encrypted local chat with cloud sync. Created by Mahaddev.',
-          theme_color: '#050507',
-          background_color: '#050507',
+          theme_color: '#000000',
+          background_color: '#000000',
           display: 'standalone',
           display_override: ['standalone', 'minimal-ui'],
           orientation: 'portrait-primary',
@@ -71,9 +71,13 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__\/auth\//, /^\/__\/firebase\//],
           ignoreURLParametersMatching: [/^source$/, /^mode$/, /^access$/, /^install$/],
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
@@ -86,15 +90,18 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: ({ request, sameOrigin }) =>
+              urlPattern: ({ request, sameOrigin, url }) =>
                 sameOrigin &&
+                !url.pathname.startsWith('/src/') &&
+                !url.pathname.startsWith('/node_modules/') &&
                 (request.destination === 'script' ||
                   request.destination === 'style' ||
                   request.destination === 'font' ||
                   request.destination === 'image'),
-              handler: 'StaleWhileRevalidate',
+              handler: 'NetworkFirst',
               options: {
                 cacheName: 'vibex-app-assets-cache',
+                networkTimeoutSeconds: 3,
                 expiration: {
                   maxEntries: 80,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
@@ -163,7 +170,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

@@ -14,14 +14,16 @@
       content="Solve complex and quantum computing problems in seconds with AES-256 encryption and export a ready-to-compile Android APK project for 8 GB RAM phones."
     />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content="/pwa-512x512.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#040b08" />
+    <meta name="theme-color" content="#000000" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Vibex" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -31,7 +33,7 @@
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem('vibex_theme_state_v1');
+          var raw = localStorage.getItem('vibex_theme_state_v2');
           var parsed = raw ? JSON.parse(raw) : null;
           var mode = parsed && parsed.mode === 'light' ? 'light' : 'dark';
           document.documentElement.classList.toggle('dark', mode === 'dark');

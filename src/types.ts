@@ -4,6 +4,20 @@ export type WorkspaceView = 'chat' | 'quantum-lab' | 'security' | 'apk-builder';
 
 export type EngineMode = 'gemini-4-hydrogen' | 'local-offline';
 
+export type OnlineModelChoice = 'auto' | 'hydrogen-xhigh' | 'hydrogen-pro' | 'flash-lite';
+
+export type OfflineModelChoice =
+  | 'offline-qwen3-4b'
+  | 'offline-qwen3-1.7b'
+  | 'offline-deepseek-r1-1.5b'
+  | 'offline-phi4-mini'
+  | 'offline-gemma3-1b'
+  | 'offline-qwen-1.5b'
+  | 'offline-qwen-0.5b'
+  | 'offline-smollm2-1.7b';
+
+export type ModelChoice = OnlineModelChoice | OfflineModelChoice;
+
 export type ReasoningTier = 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH';
 
 export type DomainPersona =
@@ -102,6 +116,7 @@ export interface ChatSession {
   title: string;
   createdAt: number;
   updatedAt: number;
+  pinned?: boolean;
   messages: ChatMessage[];
 }
 
