@@ -35,6 +35,51 @@ export interface StreamChatResult {
 }
 
 /**
+ * Splits a streaming SSE text buffer into complete event frames while normalizing CRLF/CR line endings.
+ */
+export function splitSseBuffer(buffer: string): { frames: string[]; remainder: string } {
+  const normalized = buffer.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const parts = normalized.split('\n\n');
+  const remainder = parts.pop() ?? '';
+  return { frames: parts, remainder };
+}
+
+/**
+ * Extracts and JSON-parses all payloads from a single SSE frame (supporting multiple `data:` lines).
+ */
+export function parseSseFramePayloads(rawEvent: string): Record<string, unknown>[] {
+  const normalized = rawEvent.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const dataLines = normalized
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => (line.startsWith('data: ') ? line.slice(6) : line.slice(5)));
+  if (dataLines.length === 0) return [];
+
+  // Try joined multi-line payload first (per HTML SSE spec), then line-by-line if server concatenated JSON frames
+  const joined = dataLines.join('\n').trim();
+  if (joined) {
+    try {
+      const parsed = JSON.parse(joined) as Record<string, unknown>;
+      return [parsed];
+    } catch {
+      // fall through to individual lines
+    }
+  }
+
+  const payloads: Record<string, unknown>[] = [];
+  for (const line of dataLines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      payloads.push(JSON.parse(trimmed) as Record<string, unknown>);
+    } catch {
+      // ignore malformed SSE line
+    }
+  }
+  return payloads;
+}
+
+/**
  * Streams a chat completion from `/api/chat` via Server-Sent Events (SSE),
  * normalizing upstream errors into clean human-readable messages.
  */
@@ -86,21 +131,20 @@ export async function streamOnlineChat(options: StreamChatOptions): Promise<Stre
   const artifacts: VerifiedArtifact[] = [];
   let sources: CitationSource[] = [];
   let durationMs = 0;
+  let receivedDone = false;
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const events = buffer.split('\n\n');
-    buffer = events.pop() ?? '';
-
-    for (const rawEvent of events) {
-      const dataLine = rawEvent.split('\n').find((line) => line.startsWith('data: '));
-      if (!dataLine) continue;
-      const payload = JSON.parse(dataLine.slice(6));
-
-      if (payload.type === 'meta' && typeof payload.modelLabel === 'string') {
+  const processEventBlock = (rawEvent: string) => {
+    const payloads = parseSseFramePayloads(rawEvent);
+    for (const payload of payloads) {
+      if (payload.type === 'reset') {
+        content = '';
+        thinkingTrace = '';
+        options.onTextDelta('');
+        options.onThoughtDelta('');
+        if (typeof payload.label === 'string') {
+          options.onStatus(payload.label);
+        }
+      } else if (payload.type === 'meta' && typeof payload.modelLabel === 'string') {
         modelLabel = payload.modelLabel;
         options.onModelLabel(modelLabel);
         options.onStatus(`Streaming via ${modelLabel}...`);
@@ -120,18 +164,67 @@ export async function streamOnlineChat(options: StreamChatOptions): Promise<Stre
         sources = payload.sources as CitationSource[];
         options.onSources(sources);
       } else if (payload.type === 'done') {
+        receivedDone = true;
         if (typeof payload.modelLabel === 'string') {
           modelLabel = payload.modelLabel;
         }
-        durationMs = payload.durationMs ?? Math.round(performance.now() - startTime);
+        if (typeof payload.durationMs === 'number') {
+          durationMs = payload.durationMs;
+        }
       } else if (payload.type === 'error') {
         throw new Error(parseFriendlyApiError(payload.error).message);
       }
     }
+  };
+
+  const readChunkWithTimeout = async (timeoutMs = 45000) => {
+    let timer: number | undefined;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<ReadableStreamReadResult<Uint8Array>>((_, reject) => {
+          timer = window.setTimeout(() => {
+            reader.cancel().catch(() => {});
+            reject(new Error('Cloud response timed out. Tap Retry or try Offline mode.'));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+    }
+  };
+
+  while (true) {
+    const { value, done } = await readChunkWithTimeout();
+    if (done) {
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        processEventBlock(buffer);
+      }
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+
+    const { frames, remainder } = splitSseBuffer(buffer);
+    buffer = remainder;
+
+    for (const rawEvent of frames) {
+      processEventBlock(rawEvent);
+    }
+  }
+
+  if (!content.trim()) {
+    throw new Error(
+      receivedDone
+        ? 'The AI model returned an empty response. Tap Retry or try switching models.'
+        : 'Connection closed before a response was received. Tap Retry.'
+    );
   }
 
   return {
-    content: content || 'No output returned by model.',
+    content,
     thinkingTrace,
     modelLabel,
     artifacts,

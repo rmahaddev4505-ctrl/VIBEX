@@ -656,6 +656,7 @@ export function solveQuantumQueryLocally(
           durationMs: Math.max(1, Math.round(performance.now() - start)),
           verifiedArtifacts: artifacts,
           sources,
+          isDeterministicExact: true,
         };
       }
     }
@@ -680,6 +681,7 @@ export function solveQuantumQueryLocally(
         durationMs: Math.max(1, Math.round(performance.now() - start)),
         verifiedArtifacts: artifacts,
         sources,
+        isDeterministicExact: true,
       };
     } catch {
       // fall through
@@ -698,6 +700,7 @@ export function solveQuantumQueryLocally(
       durationMs: Math.max(1, Math.round(performance.now() - start)),
       verifiedArtifacts: artifacts,
       sources,
+      isDeterministicExact: true,
     };
   }
 
@@ -713,6 +716,7 @@ export function solveQuantumQueryLocally(
         durationMs: Math.max(1, Math.round(performance.now() - start)),
         verifiedArtifacts: artifacts,
         sources,
+        isDeterministicExact: true,
       };
     } catch {
       // fall through
@@ -734,6 +738,7 @@ export function solveQuantumQueryLocally(
       durationMs: Math.max(1, Math.round(performance.now() - start)),
       verifiedArtifacts: artifacts,
       sources,
+      isDeterministicExact: true,
     };
   }
 
@@ -868,10 +873,13 @@ export function solveQuantumQueryLocally(
     }
   }
 
-  const plotMatch = query.match(/(?:plot|graph)\s+(?:y\s*=\s*|f\(x\)\s*=\s*)?([^\n]+)$/i);
+  const plotMatch = query.match(/^(?:please\s+)?(?:plot|graph)\s+(?:y\s*=\s*|f\(x\)\s*=\s*)?([^\n]+)$/i);
   if (plotMatch) {
     try {
       const expr = plotMatch[1].replace(/[.?]+$/, '').trim();
+      if (!/[x+\-*/^()]|\d/i.test(expr)) {
+        throw new Error('Not a plottable math expression.');
+      }
       const points = sampleFunctionPlot(expr, -6, 6, 96);
       if (points.length >= 8) {
         const y0 = evaluateMathExpression(expr, 0);
@@ -894,6 +902,7 @@ export function solveQuantumQueryLocally(
           durationMs: Math.max(1, Math.round(performance.now() - start)),
           verifiedArtifacts: artifacts,
           sources,
+          isDeterministicExact: true,
         };
       }
     } catch {
@@ -1002,7 +1011,7 @@ export function solveQuantumQueryLocally(
     };
   }
 
-  if (q.includes('qft') || q.includes('quantum fourier')) {
+  if (/\bqft\b|quantum\s+fourier/i.test(q)) {
     const ops: QuantumGateOp[] = [
       { id: 'qft-0', gate: 'H', target: 0 },
       { id: 'qft-1', gate: 'CZ', control: 1, target: 0 },
@@ -1034,7 +1043,7 @@ export function solveQuantumQueryLocally(
     };
   }
 
-  if (q.includes('bell') || q.includes('epr') || q.includes('entangle')) {
+  if (/\bbell\s+(?:state|pair|basis|circuit|measurement|test)\b|\bepr\b|\bentangl(?:e|ed|ement)\b/i.test(q)) {
     const preset = QUANTUM_CIRCUIT_PRESETS[0];
     const ops = preset.gates.map((g, idx) => ({ ...g, id: `local-${idx}` }));
     const sim = simulateQuantumCircuit(preset.numQubits, ops);
@@ -1063,7 +1072,7 @@ export function solveQuantumQueryLocally(
     };
   }
 
-  if (q.includes('grover') || q.includes('amplitude')) {
+  if (/\bgrover(?:'s)?\b|amplitude\s+amplification|quantum\s+search/i.test(q)) {
     const preset = QUANTUM_CIRCUIT_PRESETS[2];
     const ops = preset.gates.map((g, idx) => ({ ...g, id: `grover-${idx}` }));
     const sim = simulateQuantumCircuit(preset.numQubits, ops);
@@ -1094,7 +1103,11 @@ export function solveQuantumQueryLocally(
     };
   }
 
-  if (q.includes('shor') || q.includes('factor') || q.includes('rsa') || q.includes('period')) {
+  if (
+    /\bshor(?:'s)?\b|\brsa\b|quantum\s+period(?:\s+finding)?|period[- ]finding|\bfactor(?:ing|ize|ization)\b(?:\s+of)?\s+(?:integers?|numbers?|rsa|n\s*=\s*\d+|\d+)/i.test(
+      q
+    )
+  ) {
     thoughtSteps.push("Shor's factoring N=15, a=7 -> r=4 -> factors 3, 5.");
     const ragHits = searchKnowledgeBase(query, knowledgeDocs, 2);
     ragHits.forEach((h) =>
@@ -1116,7 +1129,7 @@ export function solveQuantumQueryLocally(
     };
   }
 
-  if (q.includes('ghz') || q.includes('tripartite')) {
+  if (/\bghz\b|tripartite\s+entangl/i.test(q)) {
     const preset = QUANTUM_CIRCUIT_PRESETS[1];
     const ops = preset.gates.map((g, idx) => ({ ...g, id: `ghz-${idx}` }));
     const sim = simulateQuantumCircuit(preset.numQubits, ops);
@@ -1144,7 +1157,7 @@ export function solveQuantumQueryLocally(
     };
   }
 
-  if (q.includes('pauli') || q.includes('commutator') || q.includes('bloch')) {
+  if (/\b(?:pauli|bloch)\b|\b(?:spin|quantum|pauli)\s+commutator\b/i.test(q)) {
     const ops: QuantumGateOp[] = [
       { id: 'h0', gate: 'H', target: 0 },
       { id: 't0', gate: 'T', target: 0 },
@@ -1217,10 +1230,15 @@ export function solveQuantumQueryLocally(
     }
   }
 
-  // 5. Direct numeric evaluation
+  // 5. Direct numeric evaluation (never evaluate symbolic expressions containing free variables x/t or =)
   const calcMatch = query.match(/^(?:calc(?:ulate)?|eval(?:uate)?|compute|solve|=)\s+(.+)$/i);
   const candidateExpr = calcMatch ? calcMatch[1].trim() : /^[0-9()+\-*/^.,\s]+$/.test(query.trim()) ? query.trim() : null;
-  if (candidateExpr) {
+  if (
+    candidateExpr &&
+    !candidateExpr.includes('=') &&
+    !/\b[xt]\b/i.test(candidateExpr) &&
+    !/\d\s*[xt]\b/i.test(candidateExpr)
+  ) {
     try {
       const value = evaluateMathExpression(candidateExpr, 0);
       if (Number.isFinite(value)) {

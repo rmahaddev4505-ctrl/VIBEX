@@ -7,6 +7,7 @@ import { Check, Copy } from 'lucide-react';
 
 interface MarkdownMathProps {
   content: string;
+  isStreaming?: boolean;
 }
 
 function CodeBlock({
@@ -36,19 +37,19 @@ function CodeBlock({
   }
 
   return (
-    <div className="my-3 overflow-hidden rounded-lg border border-[#2a171e] bg-[#08080c]">
-      <div className="flex items-center justify-between border-b border-[#1d141a] bg-[#0d0d13] px-3 py-1.5 text-xs text-[#98a0b0]">
+    <div className="my-3 overflow-hidden rounded-lg border border-[var(--vb-border)] bg-[var(--vb-surface)]">
+      <div className="flex items-center justify-between border-b border-[var(--vb-border-subtle)] bg-[var(--vb-elevated)] px-3 py-1.5 text-xs text-[var(--vb-muted)]">
         <span className="font-mono">{language || 'code'}</span>
         <button
           type="button"
           onClick={handleCopy}
           aria-label="Copy code block"
-          className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-medium text-[#d4dae6] transition-colors hover:bg-[#1a1318] hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-surface)]"
         >
           {copied ? (
             <>
-              <Check className="h-3.5 w-3.5 text-[#60a5fa]" />
-              <span className="text-[#60a5fa]">Copied</span>
+              <Check className="h-3.5 w-3.5 text-[var(--vb-accent-text)]" />
+              <span className="text-[var(--vb-accent-text)]">Copied</span>
             </>
           ) : (
             <>
@@ -59,11 +60,18 @@ function CodeBlock({
         </button>
       </div>
       <pre className="!my-0 !border-0 !bg-transparent !p-3.5 overflow-x-auto">
-        <code className="font-mono text-[13px] leading-relaxed text-[#e8ecf4]">{rawCode}</code>
+        <code className="font-mono text-[13px] leading-relaxed text-[var(--vb-text)]">{rawCode}</code>
       </pre>
     </div>
   );
 }
+
+const PrePassThrough: React.FC<{ children?: React.ReactNode }> = ({ children }) => <>{children}</>;
+
+const MARKDOWN_COMPONENTS = {
+  code: CodeBlock,
+  pre: PrePassThrough,
+};
 
 function normalizeLatexDelimiters(md: string): string {
   // Preserve fenced code blocks and inline code while converting \( ... \) and \[ ... \]
@@ -73,26 +81,22 @@ function normalizeLatexDelimiters(md: string): string {
       if (idx % 2 === 1) return seg;
       return seg
         .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) => `$$${inner}$$`)
-        .replace(/\\\(([^\n]*?)\\\)/g, (_m, inner: string) => `$${inner}$`);
+        .replace(/\\\(([^\n]*?)\\\)/g, (_m, inner: string) => `$${inner}$`)
+        .replace(/(\*\*[^\n]+\*\*|(?<!\$)\$)\n([ \t]+(?:\$|Both\b|Here\b|Setting\b|Since\b|Therefore\b|Thus\b))/g, '$1  \n$2');
     })
     .join('');
 }
 
-export const MarkdownMath: React.FC<MarkdownMathProps> = ({ content }) => {
+export const MarkdownMath: React.FC<MarkdownMathProps> = ({ content, isStreaming = false }) => {
   const normalized = normalizeLatexDelimiters(content);
   return (
-    <div className="vibex-markdown break-words">
+    <div
+      className={`vibex-markdown break-words${isStreaming ? ' vibex-markdown-streaming' : ''}`}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
-        components={{
-          code({ className, children }) {
-            return <CodeBlock className={className}>{children}</CodeBlock>;
-          },
-          pre({ children }) {
-            return <>{children}</>;
-          },
-        }}
+        components={MARKDOWN_COMPONENTS}
       >
         {normalized}
       </ReactMarkdown>

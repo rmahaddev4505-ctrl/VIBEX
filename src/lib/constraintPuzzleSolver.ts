@@ -147,8 +147,8 @@ function parseCluesForSpeaker(
   const constraints: EntityConstraint[] = [];
   const otherEntities = entities.filter((e) => e !== speaker);
 
-  // 1. Modular / remainder clues (supports multiple in one clue!)
-  const modPatternA = /divided\s+by\s+(\d+)\s*,?\s*(?:the\s+)?(?:leaves\s+(?:a\s+)?)?remainder\s+(?:is\s+|of\s+)?(\d+)/gi;
+  // 1. Modular / remainder clues (supports multiple in one clue without cross-clause misbinding)
+  const modPatternA = /divided\s+by\s+(\d+)\s*,?\s*(?:the\s+)?(?:leaves?\s+(?:a\s+)?)?remainder\s+(?:is\s+|of\s+)?(\d+)(?!\s+when\s+divided)/gi;
   let m: RegExpExecArray | null;
   while ((m = modPatternA.exec(clueText)) !== null) {
     const modulus = Number(m[1]);
@@ -157,7 +157,7 @@ function parseCluesForSpeaker(
       constraints.push({ kind: 'mod', entity: speaker, modulus, remainder });
     }
   }
-  const modPatternB = /leaves?\s+(?:a\s+)?remainder\s+(?:of\s+)?(\d+)\s+when\s+divided\s+by\s+(\d+)/gi;
+  const modPatternB = /(?:leaves?\s+(?:a\s+)?)?remainder\s+(?:of\s+|is\s+)?(\d+)\s+when\s+divided\s+by\s+(\d+)/gi;
   while ((m = modPatternB.exec(clueText)) !== null) {
     const remainder = Number(m[1]);
     const modulus = Number(m[2]);
@@ -449,8 +449,14 @@ function extractExplicitCandidateList(preamble: string): number[] | undefined {
   return undefined;
 }
 
+const UNSUPPORTED_CONSTRAINT_PATTERN =
+  /\b(?:cube|cubed|square\s+root|power\s+of|factorial|ratio|proportion|average|mean|median|mode|variance|gcd|lcm|fibonacci|palindrome|reversed?|swap(?:ped)?\s+digits?|percent(?:age)?|fraction|half|third|quarter|tens\s+digit|units\s+digit|ones\s+digit|consecutive|pairwise|sum\s+of\s+(?:their\s+)?squares|difference\s+of\s+(?:their\s+)?squares|product\s+of\s+(?:their|all|our|two|three)|sum\s+of\s+our|sum\s+of\s+all)\b|%/i;
+
 function parseMultiEntityPuzzle(rawQuery: string): ParsedPuzzle | null {
   const clean = stripInlineLatex(rawQuery);
+  if (UNSUPPORTED_CONSTRAINT_PATTERN.test(clean)) {
+    return null;
+  }
 
   // Extract numbered or line-based speaker clues: `1. Aarav: "..."` or `Aarav: "..."`
   const clueLines: { speaker: string; text: string }[] = [];
@@ -524,7 +530,17 @@ function parseMultiEntityPuzzle(rawQuery: string): ParsedPuzzle | null {
 
   const constraints: EntityConstraint[] = [];
   for (const line of clueLines) {
-    constraints.push(...parseCluesForSpeaker(line.speaker, line.text, entities));
+    const parsedForLine = parseCluesForSpeaker(line.speaker, line.text, entities);
+    if (parsedForLine.length === 0) {
+      return null;
+    }
+    if (
+      /\bsum\s+of\b/i.test(line.text) &&
+      !parsedForLine.some((c) => c.kind === 'sum_equals' || c.kind === 'digit_op_equals_diff' || c.kind === 'digit_op_equals_const')
+    ) {
+      return null;
+    }
+    constraints.push(...parsedForLine);
   }
 
   if (constraints.length < 2) return null;
@@ -1226,9 +1242,16 @@ function findNearestCorrectedSolutions(
 
 function solveSingleVariableCrt(rawQuery: string): ConstraintPuzzleSolution | null {
   const clean = stripInlineLatex(rawQuery);
+  if (
+    UNSUPPORTED_CONSTRAINT_PATTERN.test(clean) ||
+    /\b(?:multiple\s+of|divisible\s+by|sum\s+of|product\s+of|digit|square)\b/i.test(clean)
+  ) {
+    return null;
+  }
+
   const modList: { modulus: number; remainder: number }[] = [];
 
-  const modPatternA = /divided\s+by\s+(\d+)\s*,?\s*(?:the\s+)?(?:leaves\s+(?:a\s+)?)?remainder\s+(?:is\s+|of\s+)?(\d+)/gi;
+  const modPatternA = /divided\s+by\s+(\d+)\s*,?\s*(?:the\s+)?(?:leaves?\s+(?:a\s+)?)?remainder\s+(?:is\s+|of\s+)?(\d+)(?!\s+when\s+divided)/gi;
   let m: RegExpExecArray | null;
   while ((m = modPatternA.exec(clean)) !== null) {
     const modulus = Number(m[1]);
@@ -1237,7 +1260,7 @@ function solveSingleVariableCrt(rawQuery: string): ConstraintPuzzleSolution | nu
       modList.push({ modulus, remainder });
     }
   }
-  const modPatternB = /leaves?\s+(?:a\s+)?remainder\s+(?:of\s+)?(\d+)\s+when\s+divided\s+by\s+(\d+)/gi;
+  const modPatternB = /(?:leaves?\s+(?:a\s+)?)?remainder\s+(?:of\s+|is\s+)?(\d+)\s+when\s+divided\s+by\s+(\d+)/gi;
   while ((m = modPatternB.exec(clean)) !== null) {
     const remainder = Number(m[1]);
     const modulus = Number(m[2]);
@@ -1257,16 +1280,32 @@ function solveSingleVariableCrt(rawQuery: string): ConstraintPuzzleSolution | nu
   let maxVal = 500;
   const lessMatch = clean.match(/(?:less|smaller)\s+than\s+(\d+)/i);
   if (lessMatch) maxVal = Number(lessMatch[1]) - 1;
+  const atMostMatch = clean.match(/(?:at\s+most|up\s+to)\s+(\d+)/i);
+  if (atMostMatch) maxVal = Number(atMostMatch[1]);
+  const greaterMatch = clean.match(/(?:greater|more|larger|bigger)\s+than\s+(\d+)/i);
+  if (greaterMatch) minVal = Math.max(minVal, Number(greaterMatch[1]) + 1);
+  const atLeastMatch = clean.match(/at\s+least\s+(\d+)/i);
+  if (atLeastMatch) minVal = Math.max(minVal, Number(atLeastMatch[1]));
   const betweenMatch = clean.match(/between\s+(\d+)\s+and\s+(\d+)/i);
   if (betweenMatch) {
     minVal = Number(betweenMatch[1]);
     maxVal = Number(betweenMatch[2]);
   }
-  const mustBePrime = /\bprime\b/i.test(clean);
+
+  if (maxVal < minVal || maxVal > 100_000) return null;
+
+  const mustBePrime = /\bprime\b/i.test(clean) && !/\bnot\s+(?:a\s+)?prime\b/i.test(clean);
+  const mustBeEven = /\beven\b/i.test(clean) && !/\bnot\s+(?:an?\s+)?even\b/i.test(clean);
+  const mustBeOdd = /\bodd\b/i.test(clean) && !/\bnot\s+(?:an?\s+)?odd\b/i.test(clean);
 
   const matches: number[] = [];
-  for (let x = minVal; x <= Math.min(maxVal, 2000); x++) {
-    if (modList.every((c) => x % c.modulus === c.remainder) && (!mustBePrime || isPrime(x))) {
+  for (let x = minVal; x <= Math.min(maxVal, 100_000); x++) {
+    if (
+      modList.every((c) => x % c.modulus === c.remainder) &&
+      (!mustBePrime || isPrime(x)) &&
+      (!mustBeEven || x % 2 === 0) &&
+      (!mustBeOdd || Math.abs(x) % 2 === 1)
+    ) {
       matches.push(x);
     }
   }

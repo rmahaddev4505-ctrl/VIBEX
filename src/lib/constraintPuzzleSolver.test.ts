@@ -140,3 +140,27 @@ Which number did each friend choose?`;
   assert.deepEqual(res.solutions[0], { Aman: 7, Bina: 10, Chetan: 4 });
 });
 
+test('solveConstraintPuzzle returns null rather than dropping unsupported clue constraints', () => {
+  const unsupportedMulti = `Three friends—Aman, Bina, and Chetan—each choose a positive integer less than 100.
+1. Aman: "My number is prime."
+2. Bina: "My number is the cube of an integer."
+3. Chetan: "The ratio of my number to Aman's number is 3:2."
+What are their numbers?`;
+  assert.equal(solveConstraintPuzzle(unsupportedMulti), null);
+
+  const unsupportedSingleCrt =
+    'Find a positive integer less than 100 that leaves remainder 4 when divided by 7, remainder 3 when divided by 5, and the sum of its digits is 9.';
+  assert.equal(solveConstraintPuzzle(unsupportedSingleCrt), null);
+});
+
+test('solveSingleVariableCrt respects parity constraints accurately', () => {
+  const evenCrt = solveConstraintPuzzle(
+    'Find a positive integer less than 100 that leaves remainder 4 when divided by 7, remainder 3 when divided by 5, and is even.'
+  );
+  assert.ok(evenCrt);
+  assert.deepEqual(
+    evenCrt.solutions.map((s) => s.x),
+    [18, 88]
+  );
+});
+

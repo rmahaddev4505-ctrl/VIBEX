@@ -6,12 +6,33 @@ import {
   type TextGenerationPipeline,
 } from '@huggingface/transformers';
 import { getRecommendedDtypes, type QuantizationDtype } from '../lib/offlineReasoning';
+import {
+  detectRepetitiveLoop,
+  formatLocalModelError,
+  isOutOfMemoryError,
+  isSoftwareWebGpuInfo,
+} from '../lib/localDeviceProfile';
 
-// Fetch quantized ONNX weights from Hugging Face CDN once and cache permanently in browser storage
+// Fetch quantized ONNX weights from Hugging Face CDN once and cache in browser storage
 env.allowLocalModels = false;
 env.useBrowserCache = true;
+env.useWasmCache = true;
 
-const DEFAULT_MODEL_ID = 'onnx-community/Qwen3-1.7B-ONNX';
+// Prevent onnxruntime-web from spawning nested proxy workers or unguarded multi-thread heaps inside this Worker
+const wasmEnv = env.backends?.onnx?.wasm as
+  | { numThreads?: number; proxy?: boolean; simd?: boolean }
+  | undefined;
+if (wasmEnv) {
+  wasmEnv.proxy = false;
+  wasmEnv.simd = true;
+  const isolated = Boolean((self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated);
+  const cores = typeof self.navigator?.hardwareConcurrency === 'number'
+    ? self.navigator.hardwareConcurrency
+    : 2;
+  wasmEnv.numThreads = isolated ? Math.min(4, Math.max(1, cores)) : 1;
+}
+
+const DEFAULT_MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
 
 type WorkerRequest =
   | {
@@ -19,6 +40,8 @@ type WorkerRequest =
       modelId?: string;
       preferredWebGpuDtype?: QuantizationDtype;
       preferredWasmDtype?: QuantizationDtype;
+      lowMemorySession?: boolean;
+      allowWebGpu?: boolean;
     }
   | {
       type: 'generate';
@@ -34,15 +57,49 @@ let loadedModelId: string | null = null;
 let activeBackend: 'webgpu' | 'wasm' = 'wasm';
 let stoppingCriteria = new InterruptableStoppingCriteria();
 const fileProgressMap = new Map<string, { loaded: number; total: number }>();
+let lastProgressEmitAt = 0;
+let lastProgressPct = -1;
 
-async function detectBestBackend(): Promise<'webgpu' | 'wasm'> {
+self.addEventListener('error', (ev) => {
+  const errObj = ev.error ?? ev.message ?? 'Unexpected local AI worker error.';
+  self.postMessage({
+    type: 'error',
+    error: formatLocalModelError(errObj),
+  });
+});
+
+self.addEventListener('unhandledrejection', (ev) => {
+  const reason = ev.reason ?? 'Unhandled memory or GPU error in local AI worker.';
+  self.postMessage({
+    type: 'error',
+    error: formatLocalModelError(reason),
+  });
+});
+
+async function detectBestBackend(allowWebGpu: boolean): Promise<'webgpu' | 'wasm'> {
+  if (!allowWebGpu) return 'wasm';
   try {
     const nav = self.navigator as Navigator & {
-      gpu?: { requestAdapter: () => Promise<unknown | null> };
+      gpu?: {
+        requestAdapter: (opts?: { powerPreference?: string }) => Promise<{
+          limits?: { maxBufferSize?: number; maxStorageBufferBindingSize?: number };
+          info?: { vendor?: string; architecture?: string; description?: string; device?: string };
+        } | null>;
+      };
     };
     if (nav?.gpu) {
-      const adapter = await nav.gpu.requestAdapter();
-      if (adapter) return 'webgpu';
+      const adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (adapter) {
+        const info = adapter.info ?? {};
+        const infoText = `${info.vendor ?? ''} ${info.architecture ?? ''} ${info.description ?? ''} ${info.device ?? ''}`.trim();
+        const maxBuf = Number(
+          adapter.limits?.maxBufferSize ?? adapter.limits?.maxStorageBufferBindingSize ?? 0
+        );
+        const maxBufMb = maxBuf > 0 ? maxBuf / (1024 * 1024) : null;
+        if (!isSoftwareWebGpuInfo(infoText) && (maxBufMb === null || maxBufMb >= 256)) {
+          return 'webgpu';
+        }
+      }
     }
   } catch {
     // WebGPU unavailable or blocked; fall back to Wasm CPU
@@ -63,6 +120,21 @@ function computeAggregateProgress(): number {
   return Math.min(99, Math.round((loaded / total) * 100));
 }
 
+function emitProgressThrottled(pct: number, statusText: string, force = false): void {
+  const now = Date.now();
+  if (!force && Math.abs(pct - lastProgressPct) < 2 && now - lastProgressEmitAt < 120) {
+    return;
+  }
+  lastProgressEmitAt = now;
+  lastProgressPct = pct;
+  self.postMessage({
+    type: 'progress',
+    backend: activeBackend,
+    progress: pct,
+    statusText,
+  });
+}
+
 async function disposeActiveGenerator(): Promise<void> {
   if (!generator) return;
   try {
@@ -77,7 +149,9 @@ async function disposeActiveGenerator(): Promise<void> {
 async function ensureLoaded(
   modelId: string,
   preferredWebGpuDtype: QuantizationDtype = 'q4f16',
-  preferredWasmDtype: QuantizationDtype = 'q4'
+  preferredWasmDtype: QuantizationDtype = 'q4',
+  lowMemorySession = false,
+  allowWebGpu = true
 ): Promise<void> {
   if (generator && loadedModelId === modelId) {
     self.postMessage({
@@ -92,23 +166,30 @@ async function ensureLoaded(
   await disposeActiveGenerator();
 
   fileProgressMap.clear();
-  activeBackend = await detectBestBackend();
+  lastProgressEmitAt = 0;
+  lastProgressPct = -1;
+  activeBackend = await detectBestBackend(allowWebGpu);
 
-  self.postMessage({
-    type: 'progress',
-    backend: activeBackend,
-    progress: 1,
-    statusText:
-      activeBackend === 'webgpu'
-        ? 'Initializing WebGPU neural engine...'
-        : 'Initializing WebAssembly neural engine...',
-  });
+  emitProgressThrottled(
+    1,
+    activeBackend === 'webgpu'
+      ? 'Initializing WebGPU neural engine...'
+      : 'Initializing WebAssembly neural engine...',
+    true
+  );
 
   const loadWithDeviceAndDtype = async (device: 'webgpu' | 'wasm', dtype: QuantizationDtype) => {
     activeBackend = device;
+    const useConstrainedSession = lowMemorySession || device === 'wasm';
     const created = await pipeline('text-generation', modelId, {
       device,
       dtype,
+      session_options: useConstrainedSession
+        ? {
+            enableCpuMemArena: false,
+            enableMemPattern: false,
+          }
+        : undefined,
       progress_callback: (info: {
         status?: string;
         file?: string;
@@ -122,19 +203,20 @@ async function ensureLoaded(
             total: info.total ?? 0,
           });
           const pct = computeAggregateProgress() || Math.round(info.progress ?? 0);
-          self.postMessage({
-            type: 'progress',
-            backend: activeBackend,
-            progress: pct,
-            statusText: `Caching ${info.file.split('/').pop()} (${pct}%)`,
-          });
+          emitProgressThrottled(
+            pct,
+            pct >= 98
+              ? `Compiling ${device === 'webgpu' ? 'WebGPU' : 'Wasm'} session (please wait)...`
+              : `Caching ${info.file.split('/').pop()} (${pct}%)`
+          );
         } else if (info.status === 'initiate' && info.file) {
-          self.postMessage({
-            type: 'progress',
-            backend: activeBackend,
-            progress: Math.max(2, computeAggregateProgress()),
-            statusText: `Fetching ${info.file.split('/').pop()}...`,
-          });
+          emitProgressThrottled(
+            Math.max(2, computeAggregateProgress()),
+            `Fetching ${info.file.split('/').pop()}...`
+          );
+        } else if (info.status === 'done' && info.file) {
+          const pct = Math.max(computeAggregateProgress(), 5);
+          emitProgressThrottled(pct, `Cached ${info.file.split('/').pop()}`, true);
         }
       },
     });
@@ -150,6 +232,10 @@ async function ensureLoaded(
         return await loadWithDeviceAndDtype(device, dtype);
       } catch (err) {
         lastError = err;
+        // Stop retrying alternative dtypes immediately on OOM / allocation failure to prevent double-allocating and crashing the tab
+        if (isOutOfMemoryError(err)) {
+          throw err;
+        }
       }
     }
     throw lastError instanceof Error ? lastError : new Error('Failed to load model weights.');
@@ -158,14 +244,13 @@ async function ensureLoaded(
   try {
     generator = await tryDevice(activeBackend);
   } catch (webgpuErr) {
+    if (isOutOfMemoryError(webgpuErr)) {
+      await disposeActiveGenerator();
+      throw webgpuErr;
+    }
     if (activeBackend === 'webgpu') {
       fileProgressMap.clear();
-      self.postMessage({
-        type: 'progress',
-        backend: 'wasm',
-        progress: 2,
-        statusText: 'Switching to WebAssembly CPU for maximum compatibility...',
-      });
+      emitProgressThrottled(2, 'Switching to WebAssembly CPU for maximum compatibility...', true);
       generator = await tryDevice('wasm');
     } else {
       throw webgpuErr;
@@ -173,6 +258,9 @@ async function ensureLoaded(
   }
 
   loadedModelId = modelId;
+  // Brief yield so ORT session allocation settles cleanly before signaling ready
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
   self.postMessage({
     type: 'ready',
     backend: activeBackend,
@@ -201,15 +289,15 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
       await ensureLoaded(
         modelId,
         msg.preferredWebGpuDtype ?? 'q4f16',
-        msg.preferredWasmDtype ?? 'q4'
+        msg.preferredWasmDtype ?? 'q4',
+        Boolean(msg.lowMemorySession),
+        msg.allowWebGpu ?? true
       );
     } catch (err) {
+      await disposeActiveGenerator();
       self.postMessage({
         type: 'error',
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Failed to load local WebGPU/Wasm model weights.',
+        error: formatLocalModelError(err),
       });
     }
     return;
@@ -239,15 +327,18 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
             requestId: msg.requestId,
             text: chunk,
           });
+          if (detectRepetitiveLoop(generatedText)) {
+            stoppingCriteria.interrupt();
+          }
         },
       });
 
       await generator(msg.messages, {
         max_new_tokens: msg.maxNewTokens ?? 512,
         do_sample: true,
-        temperature: 0.6,
-        top_p: 0.9,
-        repetition_penalty: 1.06,
+        temperature: 0.35,
+        top_p: 0.85,
+        repetition_penalty: 1.08,
         streamer,
         stopping_criteria: [stoppingCriteria],
       } as Record<string, unknown>);
@@ -263,8 +354,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
       self.postMessage({
         type: 'gen_error',
         requestId: msg.requestId,
-        error:
-          err instanceof Error ? err.message : 'Local neural inference failed.',
+        error: formatLocalModelError(err),
       });
     }
   }

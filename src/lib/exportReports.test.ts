@@ -4,14 +4,18 @@ import {
   buildChatHistoryPdfBlob,
   buildChatSessionPdfBlob,
   buildExportFilename,
+  buildMathPlotArtifactPdfBlob,
+  buildMatrixArtifactPdfBlob,
   buildQuantumCircuitPdfBlob,
+  buildVerifiedArtifactsPdfBlob,
   formatMarkdownForPdf,
+  parseMarkdownBlocksForPdf,
   sanitizePdfText,
   serializeChatHistoryJson,
   serializeChatHistoryMarkdown,
 } from './exportReports';
 import { simulateQuantumCircuit, type QuantumGateOp } from './quantumEngine';
-import type { ChatSession } from '../types';
+import type { ChatSession, VerifiedArtifact } from '../types';
 
 const SAMPLE_SESSIONS: ChatSession[] = [
   {
@@ -173,4 +177,132 @@ test('formatMarkdownForPdf and buildChatSessionPdfBlob format LaTeX, tables, cod
   const header = new TextDecoder().decode(new Uint8Array(await withReasoningPdf.arrayBuffer()).slice(0, 8));
   assert.match(header, /^%PDF-1\./);
   assert.ok(withReasoningPdf.size > basePdf.size, 'Reasoning trace option should expand PDF content');
+});
+
+test('balanced LaTeX cleaning and markdown blockquote/divider parsing produce clean PDF structures', () => {
+  const nested = formatMarkdownForPdf(
+    '$|\\Phi^+\\rangle = \\frac{\\ket{00} + \\ket{11}}{\\sqrt{2}}$ and $\\boxed{\\frac{1}{\\sqrt{2}}}$'
+  );
+  assert.doesNotMatch(nested, /\\frac|\\sqrt|\\ket|\\boxed/);
+  assert.match(nested, /sqrt\(2\)/);
+  assert.match(nested, /\|00>/);
+
+  const blocks = parseMarkdownBlocksForPdf('> Key insight here\n\n---\n\n- Step 1\n  cont line');
+  assert.equal(blocks[0].kind, 'blockquote');
+  assert.equal(blocks[1].kind, 'divider');
+  assert.equal(blocks[2].kind, 'list');
+  if (blocks[2].kind === 'list') {
+    assert.match(blocks[2].items[0], /Step 1\ncont line/);
+  }
+});
+
+test('buildChatSessionPdfBlob renders rich verified quantum, matrix, and plot artifacts and standalone dossiers', async () => {
+  const bellGates: QuantumGateOp[] = [
+    { id: 'q1', gate: 'H', target: 0 },
+    { id: 'q2', gate: 'CNOT', control: 0, target: 1 },
+  ];
+  const bellSim = simulateQuantumCircuit(2, bellGates);
+
+  const quantumArt: VerifiedArtifact = {
+    kind: 'quantum_circuit',
+    title: 'Bell State Circuit',
+    numQubits: 2,
+    gates: bellGates,
+    simulation: bellSim,
+  };
+  const matrixArt: VerifiedArtifact = {
+    kind: 'matrix_algebra',
+    title: 'Pauli-Z & Hadamard Analysis',
+    matrixA: [
+      [1, 0],
+      [0, -1],
+    ],
+    determinant: -1,
+    trace: 0,
+    eigenvalues: ['1', '-1'],
+    isSymmetric: true,
+    isUnitary: true,
+    inverse: [
+      [1, 0],
+      [0, -1],
+    ],
+  };
+  const plotArt: VerifiedArtifact = {
+    kind: 'math_plot',
+    title: 'Sine Wave Check',
+    expression: 'sin(x)',
+    evaluatedAtX: 0,
+    evaluatedValue: 0,
+    derivativeAtX: 1,
+    integralBounds: [0, Math.PI],
+    integralValue: 2,
+    xMin: -3.14,
+    xMax: 3.14,
+    points: [
+      { x: -3.14, y: 0 },
+      { x: -1.57, y: -1 },
+      { x: 0, y: 0 },
+      { x: 1.57, y: 1 },
+      { x: 3.14, y: 0 },
+    ],
+  };
+
+  const sessionWithArtifacts: ChatSession = {
+    id: 'sess-quantum',
+    title: 'Quantum Circuit, Matrix & Plot Session',
+    createdAt: 1734192000000,
+    updatedAt: 1734192180000,
+    messages: [
+      {
+        id: 'u1',
+        role: 'user',
+        content: 'Simulate Bell state |Phi+>, analyze Z matrix, and plot sin(x).',
+        timestamp: 1734192000000,
+      },
+      {
+        id: 'a1',
+        role: 'assistant',
+        modelLabel: 'Gemini 4 Hydrogen',
+        thinkingTrace: 'Verified circuit statevector and entanglement entropy.',
+        content: '> Verified locally with exact complex arithmetic.\n\nFinal entropy is $1.0$ bit.',
+        verifiedArtifacts: [quantumArt, matrixArt, plotArt],
+        timestamp: 1734192060000,
+      },
+    ],
+  };
+
+  const withoutArtifacts = buildChatSessionPdfBlob(sessionWithArtifacts, 1734192200000, {
+    includeArtifacts: false,
+  });
+  const withArtifacts = buildChatSessionPdfBlob(sessionWithArtifacts, 1734192200000, {
+    includeReasoning: true,
+    includeArtifacts: true,
+    includeQiskitCode: true,
+  });
+
+  const fullBytes = new Uint8Array(await withArtifacts.arrayBuffer());
+  assert.match(new TextDecoder().decode(fullBytes.slice(0, 8)), /^%PDF-1\./);
+  assert.ok(
+    withArtifacts.size > withoutArtifacts.size + 1500,
+    'Full visual quantum/matrix/plot artifacts should substantially enrich the PDF'
+  );
+
+  const dossierBlob = buildVerifiedArtifactsPdfBlob(sessionWithArtifacts, 1734192200000, true);
+  assert.match(
+    new TextDecoder().decode(new Uint8Array(await dossierBlob.arrayBuffer()).slice(0, 8)),
+    /^%PDF-1\./
+  );
+  assert.ok(dossierBlob.size > 3000);
+
+  const matrixBlob = buildMatrixArtifactPdfBlob(matrixArt, 1734192200000);
+  assert.match(
+    new TextDecoder().decode(new Uint8Array(await matrixBlob.arrayBuffer()).slice(0, 8)),
+    /^%PDF-1\./
+  );
+
+  const plotBlob = buildMathPlotArtifactPdfBlob(plotArt, 1734192200000);
+  assert.match(
+    new TextDecoder().decode(new Uint8Array(await plotBlob.arrayBuffer()).slice(0, 8)),
+    /^%PDF-1\./
+  );
 });

@@ -114,3 +114,17 @@ test('Propositional logic, Bayes theorem, and modular exponentiation verifiers a
   assert.equal(computeModularPow(7, 4, 15), '1');
   assert.equal(computeModularPow(2, 10, 1000), '24');
 });
+
+test('Math & discrete solvers reject NaN, Infinity, and fractional bounds cleanly', () => {
+  assert.throws(() => computeFactorial(Number.NaN));
+  assert.throws(() => computeFactorial(4.5));
+  assert.throws(() => computePermutation(Number.NaN, 2));
+  assert.throws(() => computeCombination(10, Number.POSITIVE_INFINITY));
+  assert.throws(() => computeCombination(10, 2.5));
+  assert.throws(() => computeGcdLcm(Number.NaN, 12));
+  assert.throws(() => factorizeInteger(Number.POSITIVE_INFINITY));
+  assert.throws(() => computeBayesTheorem(Number.NaN, 0.9, 0.1));
+  assert.throws(() => computeModularPow(Number.NaN, 2, 5));
+  assert.throws(() => computeNumericalDerivative('x^2', Number.NaN));
+  assert.equal(computeDefiniteIntegral('sin(x)', 2, 2), 0);
+});

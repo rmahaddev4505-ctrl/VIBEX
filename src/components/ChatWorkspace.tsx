@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
+  Atom,
   AudioLines,
   BookOpen,
   Brain,
@@ -26,6 +27,7 @@ import {
   Power,
   RotateCcw,
   Share2,
+  Shield,
   Sparkles,
   Square,
   Sun,
@@ -51,13 +53,20 @@ import type { ColorMode } from '../lib/themeManager';
 import {
   DEFAULT_OFFLINE_CHOICE,
   OFFLINE_MODEL_CATALOG,
+  SAFE_COMPACT_OFFLINE_CHOICE,
   getOfflineModelInfo,
 } from '../lib/browserLlmClient';
+import {
+  evaluateOfflineModelCompatibility,
+  getSafeDefaultOfflineChoice,
+  type DeviceCapabilityProfile,
+} from '../lib/localDeviceProfile';
 import { requestAudioTranscription, requestSpeechAudio } from '../lib/chatStreamClient';
 import {
   buildChatHistoryPdfBlob,
   buildChatSessionPdfBlob,
   buildExportFilename,
+  buildVerifiedArtifactsPdfBlob,
   serializeChatHistoryJson,
   serializeChatHistoryMarkdown,
   triggerBlobDownload,
@@ -72,6 +81,7 @@ import {
 } from '../lib/voiceTranscript';
 import { MarkdownMath } from './MarkdownMath';
 import { InlineVerifiedArtifact } from './InlineVerifiedArtifact';
+import { LocalModelsBlock } from './LocalModelsBlock';
 
 export interface ModelMenuOption {
   id: ModelChoice;
@@ -135,6 +145,11 @@ interface ChatWorkspaceProps {
   isStreaming: boolean;
   streamingStatus: string | null;
   localLlmState: LocalLlmState;
+  deviceProfile: DeviceCapabilityProfile;
+  cachedOfflineModels: OfflineModelChoice[];
+  onRefreshCachedModels?: () => Promise<OfflineModelChoice[] | void>;
+  crashRecoveryNotice?: string | null;
+  onDismissCrashRecovery?: () => void;
   colorMode: ColorMode;
   sidebarCollapsed: boolean;
   onExpandSidebar: () => void;
@@ -154,10 +169,12 @@ interface ChatWorkspaceProps {
   onRetryMessage: (failedAssistantMsgId: string) => void;
   onAnswerUserMessage?: (userMsgId: string) => void;
   onStopStreaming: () => void;
-  onLoadLocalLlm: (choiceId?: OfflineModelChoice) => void;
+  onLoadLocalLlm: (choiceId?: OfflineModelChoice, forceUnsafe?: boolean) => void;
   onUnloadLocalLlm: () => void;
+  onClearLocalLlmCache?: () => Promise<number | void>;
   onDisableAirGap: () => void;
   onOpenCircuitInLab: (numQubits: number, gates: QuantumGateOp[]) => void;
+  onExportEncryptedVault?: () => Promise<{ sessionsCount: number; docsCount: number } | void>;
 }
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -198,6 +215,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   isStreaming,
   streamingStatus,
   localLlmState,
+  deviceProfile,
+  cachedOfflineModels,
+  onRefreshCachedModels,
+  crashRecoveryNotice,
+  onDismissCrashRecovery,
   colorMode,
   sidebarCollapsed,
   onExpandSidebar,
@@ -219,8 +241,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onStopStreaming,
   onLoadLocalLlm,
   onUnloadLocalLlm,
+  onClearLocalLlmCache,
   onDisableAirGap,
   onOpenCircuitInLab,
+  onExportEncryptedVault,
 }) => {
   const [input, setInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -232,6 +256,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportToast, setExportToast] = useState<string | null>(null);
   const [includeReasoningInPdf, setIncludeReasoningInPdf] = useState(true);
+  const [includeArtifactsInPdf, setIncludeArtifactsInPdf] = useState(true);
+  const [confirmHeavyLoadChoice, setConfirmHeavyLoadChoice] = useState<OfflineModelChoice | null>(null);
+  const [clearingModelCache, setClearingModelCache] = useState(false);
+  const [localModelsBlockOpen, setLocalModelsBlockOpen] = useState(false);
+  const [userToggledLocalBlock, setUserToggledLocalBlock] = useState(false);
 
   // Voice dictation (live browser SpeechRecognition + Gemini 3.5 Transcribe studio fallback)
   const [isRecording, setIsRecording] = useState(false);
@@ -259,22 +288,37 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const manualStopVoiceRef = useRef<boolean>(false);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
+  const safeDefaultChoice = getSafeDefaultOfflineChoice(deviceProfile);
   const isOffline =
     airGappedEnforced || !isOnline || selectedModel.startsWith('offline-');
   const activeOfflineChoice: OfflineModelChoice = selectedModel.startsWith('offline-')
     ? (selectedModel as OfflineModelChoice)
-    : DEFAULT_OFFLINE_CHOICE;
+    : safeDefaultChoice;
   const activeModelOption =
     MODEL_MENU_OPTIONS.find(
       (m) =>
         m.id ===
         (isOffline && !selectedModel.startsWith('offline-')
-          ? DEFAULT_OFFLINE_CHOICE
+          ? safeDefaultChoice
           : selectedModel)
     ) ?? MODEL_MENU_OPTIONS[0];
   const isThinkActive =
     !isOffline && (selectedModel === 'hydrogen-xhigh' || reasoningLevel === 'XHIGH');
   const isEmpty = messages.length === 0;
+  const sessionArtifactCount = messages.reduce(
+    (sum, m) => sum + (!m.isError && m.verifiedArtifacts ? m.verifiedArtifacts.length : 0),
+    0
+  );
+
+  // Auto-open Local Models block when running offline or when a local model becomes active (unless manually closed)
+  useEffect(() => {
+    if (
+      !userToggledLocalBlock &&
+      (isOffline || localLlmState.status === 'ready' || localLlmState.status === 'downloading')
+    ) {
+      setLocalModelsBlockOpen(true);
+    }
+  }, [isOffline, localLlmState.status, userToggledLocalBlock]);
 
   // Auto-grow textarea smoothly
   useEffect(() => {
@@ -342,6 +386,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       }
       mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
       audioPlayerRef.current?.pause();
+      if (exportToastTimerRef.current !== null) {
+        window.clearTimeout(exportToastTimerRef.current);
+      }
     };
   }, []);
 
@@ -648,7 +695,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   };
 
-  const handleExportWorkspace = (mode: 'session-pdf' | 'history-pdf' | 'history-json' | 'history-md') => {
+  const handleExportWorkspace = async (
+    mode:
+      | 'session-pdf'
+      | 'session-artifacts-pdf'
+      | 'history-pdf'
+      | 'history-json'
+      | 'history-md'
+      | 'encrypted-vault'
+  ) => {
     setExportMenuOpen(false);
     try {
       if (mode === 'session-pdf') {
@@ -657,9 +712,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
         const blob = buildChatSessionPdfBlob(activeSession, Date.now(), {
           includeReasoning: includeReasoningInPdf,
+          includeArtifacts: includeArtifactsInPdf,
+          includeQiskitCode: includeArtifactsInPdf,
         });
         triggerBlobDownload(blob, buildExportFilename('vibex-chat', activeSession.title || 'session', 'pdf'));
         setExportToast('PDF Saved');
+      } else if (mode === 'session-artifacts-pdf') {
+        if (sessionArtifactCount === 0) {
+          return;
+        }
+        const blob = buildVerifiedArtifactsPdfBlob(activeSession, Date.now(), true);
+        triggerBlobDownload(
+          blob,
+          buildExportFilename('vibex-quantum-artifacts', activeSession.title || 'artifacts', 'pdf')
+        );
+        setExportToast('Artifacts PDF');
       } else if (mode === 'history-pdf') {
         const blob = buildChatHistoryPdfBlob(sessions);
         triggerBlobDownload(blob, buildExportFilename('vibex-chat-history', 'all', 'pdf'));
@@ -671,6 +738,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           buildExportFilename('vibex-chat-history', 'all', 'json')
         );
         setExportToast('JSON Saved');
+      } else if (mode === 'encrypted-vault') {
+        if (!onExportEncryptedVault) return;
+        await onExportEncryptedVault();
+        setExportToast('Vault Saved');
       } else {
         const md = serializeChatHistoryMarkdown(sessions);
         triggerBlobDownload(
@@ -764,6 +835,42 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const hasPromptInput = Boolean(input.trim() || attachedImage);
   const offlineInfo = getOfflineModelInfo(activeOfflineChoice);
+  const activeOfflineCompatibility = evaluateOfflineModelCompatibility(
+    activeOfflineChoice,
+    deviceProfile
+  );
+  const loadedOfflineInfo =
+    localLlmState.status === 'ready' || localLlmState.status === 'generating'
+      ? getOfflineModelInfo(localLlmState.modelId)
+      : null;
+  const isSelectedOfflineLoaded =
+    (localLlmState.status === 'ready' || localLlmState.status === 'generating') &&
+    localLlmState.modelId === offlineInfo.hfModelId;
+  const savedLocalModelsCount = new Set<OfflineModelChoice>([
+    ...cachedOfflineModels,
+    ...(localLlmState.status === 'ready' ||
+    localLlmState.status === 'downloading' ||
+    localLlmState.status === 'generating'
+      ? [getOfflineModelInfo(localLlmState.modelId).choiceId]
+      : []),
+  ]).size;
+  const showLocalNeuralBar =
+    isOffline ||
+    localLlmState.status === 'ready' ||
+    localLlmState.status === 'generating' ||
+    localLlmState.status === 'downloading' ||
+    Boolean(crashRecoveryNotice);
+
+  const handleToggleLocalModelsBlock = () => {
+    setUserToggledLocalBlock(true);
+    setLocalModelsBlockOpen((prev) => {
+      const next = !prev;
+      if (next && onRefreshCachedModels) {
+        void onRefreshCachedModels();
+      }
+      return next;
+    });
+  };
 
   const composerElement = (
     <form
@@ -1147,14 +1254,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <span className="font-mono text-[10px] text-[var(--vb-accent-text)]">No Internet</span>
                 </div>
                 {MODEL_MENU_OPTIONS.filter((m) => m.offline).map((opt) => {
+                  const offlineChoice = opt.id as OfflineModelChoice;
                   const active = selectedModel === opt.id;
                   const isReasoningLocal = Boolean(getOfflineModelInfo(opt.id).supportsThinking);
+                  const compat = evaluateOfflineModelCompatibility(offlineChoice, deviceProfile);
+                  const isRecommended = offlineChoice === safeDefaultChoice;
                   return (
                     <button
                       key={opt.id}
                       type="button"
                       data-testid={`model-opt-${opt.id}`}
                       onClick={() => {
+                        setConfirmHeavyLoadChoice(null);
                         onSelectModel(opt.id);
                         setModelMenuOpen(false);
                       }}
@@ -1173,6 +1284,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           <span className="rounded-md bg-[var(--vb-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--vb-muted)]">
                             {opt.badge}
                           </span>
+                          {isRecommended ? (
+                            <span className="rounded-md bg-[var(--vb-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--vb-accent-text)]">
+                              Best fit
+                            </span>
+                          ) : compat.level === 'unsafe' ? (
+                            <span className="rounded-md bg-[var(--vb-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--vb-danger-text)]">
+                              {compat.badgeText}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="mt-0.5 text-[11px] text-[var(--vb-muted)]">
                           {opt.subtitle}
@@ -1187,6 +1307,34 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            data-testid="toggle-local-models-block-btn"
+            aria-expanded={localModelsBlockOpen}
+            onClick={handleToggleLocalModelsBlock}
+            title="View loaded & downloaded local AI models and switch between them"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12.5px] font-medium transition-colors duration-150 ${
+              localModelsBlockOpen
+                ? 'border-[var(--vb-accent)]/60 bg-[var(--vb-accent-soft)] text-[var(--vb-accent-text)]'
+                : 'border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]'
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Local Models</span>
+            <span className="sm:hidden">Local</span>
+            {(loadedOfflineInfo || savedLocalModelsCount > 0) && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.2 text-[10px] font-semibold ${
+                  loadedOfflineInfo
+                    ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
+                    : 'bg-[var(--vb-elevated)] text-[var(--vb-text)]'
+                }`}
+              >
+                {loadedOfflineInfo ? 'RAM' : savedLocalModelsCount}
+              </span>
+            )}
+          </button>
 
           {airGappedEnforced && (
             <button
@@ -1255,7 +1403,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <div
                 data-testid="chat-export-menu"
                 role="menu"
-                className="vb-pop-in absolute top-full right-0 z-40 mt-1.5 w-68 space-y-1 rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-input)] p-1.5 shadow-2xl"
+                className="vb-pop-in absolute top-full right-0 z-40 mt-1.5 w-72 max-w-[calc(100vw-1.5rem)] space-y-1 rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-input)] p-1.5 shadow-2xl"
               >
                 <div className="px-3 pt-1 pb-0.5 text-[11px] font-medium text-[var(--vb-muted)]">
                   Formatted PDF Report
@@ -1285,6 +1433,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                 <button
                   type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={includeArtifactsInPdf}
+                  data-testid="toggle-pdf-artifacts"
+                  onClick={() => setIncludeArtifactsInPdf((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Atom className="h-3.5 w-3.5 shrink-0 text-[var(--vb-muted)]" />
+                    <span>Include quantum &amp; math diagrams</span>
+                  </span>
+                  <span
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                      includeArtifactsInPdf
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent)] text-white'
+                        : 'border-[var(--vb-border)] bg-transparent'
+                    }`}
+                  >
+                    {includeArtifactsInPdf && <Check className="h-2.5 w-2.5" />}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   role="menuitem"
                   data-testid="export-current-chat-pdf"
                   disabled={isEmpty}
@@ -1297,12 +1468,34 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     <div className="truncate text-[10px] font-normal text-[var(--vb-muted)]">
                       {isEmpty
                         ? 'Send a message to enable export'
-                        : `${messages.length} message${messages.length === 1 ? '' : 's'} · ${
-                            includeReasoningInPdf ? 'with reasoning' : 'answers only'
+                        : `${messages.length} msg${messages.length === 1 ? '' : 's'}${
+                            sessionArtifactCount > 0
+                              ? ` · ${sessionArtifactCount} verified artifact${
+                                  sessionArtifactCount === 1 ? '' : 's'
+                                }`
+                              : ''
                           }`}
                     </div>
                   </div>
                 </button>
+
+                {sessionArtifactCount > 0 && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="export-session-artifacts-pdf"
+                    onClick={() => handleExportWorkspace('session-artifacts-pdf')}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+                  >
+                    <Atom className="h-4 w-4 shrink-0 text-[var(--vb-accent-text)]" />
+                    <div className="min-w-0">
+                      <div>Verified Quantum Artifacts (.pdf)</div>
+                      <div className="truncate text-[10px] font-normal text-[var(--vb-muted)]">
+                        {sessionArtifactCount} verified diagram{sessionArtifactCount === 1 ? '' : 's'} &amp; Qiskit dossier
+                      </div>
+                    </div>
+                  </button>
+                )}
 
                 <div className="my-1 border-t border-[var(--vb-border-subtle)]" />
                 <div className="px-3 pt-0.5 pb-0.5 text-[11px] font-medium text-[var(--vb-muted)]">
@@ -1332,12 +1525,36 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   type="button"
                   role="menuitem"
                   data-testid="export-all-history-md"
-                  onClick={() => handleExportWorkspace('history-md')}
+                  onClick={() => {
+                    void handleExportWorkspace('history-md');
+                  }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
                 >
                   <Download className="h-4 w-4 shrink-0 text-[var(--vb-muted)]" />
                   <span>Chat History Transcript (.md)</span>
                 </button>
+                {onExportEncryptedVault && (
+                  <>
+                    <div className="my-1 border-t border-[var(--vb-border-subtle)]" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="export-encrypted-vault-json"
+                      onClick={() => {
+                        void handleExportWorkspace('encrypted-vault');
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+                    >
+                      <Shield className="h-4 w-4 shrink-0 text-[var(--vb-accent-text)]" />
+                      <div className="min-w-0">
+                        <div>Encrypted Vault Backup (.json)</div>
+                        <div className="truncate text-[10px] font-normal text-[var(--vb-muted)]">
+                          All chats &amp; knowledge docs · AES-256-GCM
+                        </div>
+                      </div>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -1420,63 +1637,201 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Compact On-Device Neural Loader Bar (Offline Mode Only) */}
-      {isOffline && (
-        <div data-testid="local-neural-bar" className="px-3 pb-2 sm:px-4">
-          <div className="mx-auto flex max-w-[680px] items-center justify-between gap-3 rounded-2xl border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-3.5 py-2 text-xs">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 truncate text-[var(--vb-muted)]">
-                <span className="font-medium text-[var(--vb-text)]">{offlineInfo.shortLabel}</span>
-                <span>·</span>
-                <span className="truncate">
-                  {localLlmState.status === 'ready' && localLlmState.modelId === offlineInfo.hfModelId
-                    ? `Ready Offline (${localLlmState.backend?.toUpperCase() || 'WASM'})`
-                    : localLlmState.status === 'downloading'
-                      ? localLlmState.statusText || `Caching ${localLlmState.progress}%`
-                      : localLlmState.status === 'error'
-                        ? localLlmState.error || 'Download interrupted — tap Retry'
-                        : `${offlineInfo.tierBadge} · 100% Free Local (${offlineInfo.sizeLabel})`}
-                </span>
+      {/* Crash-Safe On-Device Neural Loader Bar */}
+      {showLocalNeuralBar && (
+        <div data-testid="local-neural-bar" className="space-y-1.5 px-3 pb-2 sm:px-4">
+          {crashRecoveryNotice && (
+            <div
+              data-testid="local-crash-recovery-banner"
+              role="status"
+              className="mx-auto flex max-w-[680px] items-start justify-between gap-2.5 rounded-2xl border border-[var(--vb-danger)]/40 bg-[var(--vb-danger-soft)] px-3.5 py-2 text-xs text-[var(--vb-danger-text)]"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{crashRecoveryNotice}</span>
               </div>
-              {localLlmState.status === 'downloading' && (
-                <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--vb-elevated)]">
-                  <div
-                    className="h-full rounded-full bg-[var(--vb-accent)] transition-all duration-200"
-                    style={{ width: `${Math.max(3, localLlmState.progress)}%` }}
-                  />
+              {onDismissCrashRecovery && (
+                <button
+                  type="button"
+                  aria-label="Dismiss crash recovery notice"
+                  onClick={onDismissCrashRecovery}
+                  className="shrink-0 rounded p-0.5 text-[var(--vb-danger-text)] hover:opacity-80"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {(isOffline || localLlmState.status === 'ready' || localLlmState.status === 'downloading') &&
+            (!localModelsBlockOpen ||
+              localLlmState.status === 'downloading' ||
+              localLlmState.status === 'error') && (
+            <div className="mx-auto max-w-[680px] rounded-2xl border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] px-3.5 py-2 text-xs">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 truncate text-[var(--vb-muted)]">
+                    <span className="font-medium text-[var(--vb-text)]">
+                      {loadedOfflineInfo && !isOffline ? loadedOfflineInfo.shortLabel : offlineInfo.shortLabel}
+                    </span>
+                    <span>·</span>
+                    <span className="truncate">
+                      {isSelectedOfflineLoaded || (!isOffline && localLlmState.status === 'ready')
+                        ? `Ready (${localLlmState.backend === 'webgpu' ? 'WebGPU' : 'Wasm'})`
+                        : localLlmState.status === 'downloading'
+                          ? localLlmState.statusText || `Caching ${localLlmState.progress}%`
+                          : localLlmState.status === 'error'
+                            ? localLlmState.error || 'Unable to load — try Qwen 2.5 0.5B Compact'
+                            : `${offlineInfo.sizeLabel} · ~${(activeOfflineCompatibility.estimatedPeakRamMb / 1024).toFixed(1)} GB RAM · ${activeOfflineCompatibility.badgeText}`}
+                    </span>
+                  </div>
+                  {localLlmState.status === 'downloading' && (
+                    <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--vb-elevated)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--vb-accent)] transition-all duration-200"
+                        style={{ width: `${Math.max(3, localLlmState.progress)}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isSelectedOfflineLoaded || (!isOffline && localLlmState.status === 'ready') ? (
+                    <button
+                      type="button"
+                      data-testid="unload-local-llm-btn"
+                      onClick={onUnloadLocalLlm}
+                      title="Stop worker and reclaim 100% RAM/GPU memory"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[var(--vb-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)]"
+                    >
+                      <Power className="h-3 w-3" />
+                      <span>Free RAM</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="load-local-llm-btn"
+                      disabled={localLlmState.status === 'downloading'}
+                      onClick={() => {
+                        if (
+                          activeOfflineCompatibility.level === 'unsafe' &&
+                          confirmHeavyLoadChoice !== activeOfflineChoice
+                        ) {
+                          setConfirmHeavyLoadChoice(activeOfflineChoice);
+                          return;
+                        }
+                        setConfirmHeavyLoadChoice(null);
+                        onLoadLocalLlm(activeOfflineChoice, confirmHeavyLoadChoice === activeOfflineChoice);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[var(--vb-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)] disabled:opacity-60"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>
+                        {localLlmState.status === 'downloading'
+                          ? `${localLlmState.progress}%`
+                          : localLlmState.status === 'error'
+                            ? 'Retry Load'
+                            : `Load ${offlineInfo.shortLabel}`}
+                      </span>
+                    </button>
+                  )}
+
+                  {onClearLocalLlmCache &&
+                    localLlmState.status !== 'downloading' &&
+                    (localLlmState.status === 'error' ||
+                      localLlmState.status === 'ready' ||
+                      (deviceProfile.storageUsageMb ?? 0) > 64) && (
+                      <button
+                        type="button"
+                        data-testid="clear-local-cache-btn"
+                        disabled={clearingModelCache}
+                        onClick={() => {
+                          setClearingModelCache(true);
+                          void onClearLocalLlmCache().finally(() => setClearingModelCache(false));
+                        }}
+                        title="Clear cached offline model weights from browser storage"
+                        className="inline-flex shrink-0 items-center rounded-xl border border-[var(--vb-border)] px-2 py-1 text-[11px] font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)] disabled:opacity-50"
+                      >
+                        {clearingModelCache ? 'Clearing...' : 'Clear Cache'}
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              {(confirmHeavyLoadChoice === activeOfflineChoice ||
+                (localLlmState.status === 'error' && activeOfflineChoice !== SAFE_COMPACT_OFFLINE_CHOICE)) && (
+                <div
+                  data-testid="local-ram-guard"
+                  className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--vb-border-subtle)] pt-2 text-[11px]"
+                >
+                  <span className="text-[var(--vb-danger-text)]">
+                    {activeOfflineCompatibility.reason}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="switch-safe-compact-btn"
+                      onClick={() => {
+                        const safeTarget =
+                          activeOfflineCompatibility.recommendedFallbackChoice ??
+                          SAFE_COMPACT_OFFLINE_CHOICE;
+                        setConfirmHeavyLoadChoice(null);
+                        onSelectModel(safeTarget);
+                        onLoadLocalLlm(safeTarget);
+                      }}
+                      className="rounded-lg bg-[var(--vb-accent)] px-2.5 py-1 font-semibold text-[var(--vb-accent-fg)] hover:bg-[var(--vb-accent-hover)]"
+                    >
+                      Use Safe {getOfflineModelInfo(activeOfflineCompatibility.recommendedFallbackChoice ?? SAFE_COMPACT_OFFLINE_CHOICE).shortLabel}
+                    </button>
+                    {confirmHeavyLoadChoice === activeOfflineChoice && (
+                      <button
+                        type="button"
+                        data-testid="force-unsafe-load-btn"
+                        onClick={() => {
+                          setConfirmHeavyLoadChoice(null);
+                          onLoadLocalLlm(activeOfflineChoice, true);
+                        }}
+                        className="rounded-lg border border-[var(--vb-border)] px-2 py-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                      >
+                        Load Anyway
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {localModelsBlockOpen && (
+                <div className="mt-2 border-t border-[var(--vb-border-subtle)] pt-2 text-[10px] text-[var(--vb-muted)]">
+                  Select a model in the Local Models block below to switch or load into RAM.
                 </div>
               )}
             </div>
+          )}
+        </div>
+      )}
 
-            {localLlmState.status === 'ready' && localLlmState.modelId === offlineInfo.hfModelId ? (
-              <button
-                type="button"
-                data-testid="unload-local-llm-btn"
-                onClick={onUnloadLocalLlm}
-                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[var(--vb-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)]"
-              >
-                <Power className="h-3 w-3" />
-                <span>Unload</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="load-local-llm-btn"
-                disabled={localLlmState.status === 'downloading'}
-                onClick={() => onLoadLocalLlm(activeOfflineChoice)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[var(--vb-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)] disabled:opacity-60"
-              >
-                <Download className="h-3 w-3" />
-                <span>
-                  {localLlmState.status === 'downloading'
-                    ? `${localLlmState.progress}%`
-                    : localLlmState.status === 'error'
-                      ? 'Retry Load'
-                      : `Load ${offlineInfo.shortLabel}`}
-                </span>
-              </button>
-            )}
-          </div>
+      {/* Loaded & Downloaded Local Models Block */}
+      {localModelsBlockOpen && (
+        <div className="px-3 pb-2.5 sm:px-4">
+          <LocalModelsBlock
+            selectedModel={selectedModel}
+            localLlmState={localLlmState}
+            deviceProfile={deviceProfile}
+            cachedOfflineModels={cachedOfflineModels}
+            onSelectModel={(choiceId) => {
+              setConfirmHeavyLoadChoice(null);
+              onSelectModel(choiceId);
+            }}
+            onLoadLocalLlm={(choiceId, forceUnsafe) => {
+              onLoadLocalLlm(choiceId, forceUnsafe);
+            }}
+            onUnloadLocalLlm={onUnloadLocalLlm}
+            onRefreshCachedModels={onRefreshCachedModels}
+            onClearLocalLlmCache={onClearLocalLlmCache}
+            onClose={() => {
+              setUserToggledLocalBlock(true);
+              setLocalModelsBlockOpen(false);
+            }}
+          />
         </div>
       )}
 
@@ -1484,13 +1839,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       {isEmpty ? (
         <div
           data-testid="chat-scroll-region"
-          className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-12"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-6"
         >
-          <div className="vb-fade-up w-full max-w-[680px]">
-            <h1 className="mb-7 text-center text-[28px] font-medium tracking-tight text-[var(--vb-text)] sm:text-[32px] [text-wrap:balance]">
-              Ready when you are.
-            </h1>
-            {composerElement}
+          <div className="flex min-h-full w-full flex-col items-center justify-center pb-4">
+            <div className="vb-fade-up w-full max-w-[680px]">
+              <h1 className="mb-7 text-center text-[28px] font-medium tracking-tight text-[var(--vb-text)] sm:text-[32px] [text-wrap:balance]">
+                Ready when you are.
+              </h1>
+              {composerElement}
+            </div>
           </div>
         </div>
       ) : (
@@ -1506,13 +1863,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 const thoughtOpen = Boolean(expandedThoughts[msg.id]);
                 const isTrailingUnansweredUser =
                   isUser && msgIdx === messages.length - 1 && !isStreaming && Boolean(onAnswerUserMessage);
+                const isActiveStreamingAssistant =
+                  !isUser && isStreaming && msgIdx === messages.length - 1;
 
                 if (isUser) {
                   return (
                     <article
                       key={msg.id}
                       data-testid="user-message"
-                      className="vb-fade-up flex flex-col items-end"
+                      className="vb-message-in flex flex-col items-end"
                     >
                       <div className="max-w-[85%] rounded-3xl bg-[var(--vb-user-bg)] px-4 py-2.5 text-[length:var(--vb-chat-font-size)] leading-relaxed text-[var(--vb-text)] sm:max-w-[75%] sm:px-5 sm:py-3">
                         {msg.imageAttachment && (
@@ -1531,7 +1890,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           type="button"
                           data-testid="answer-pending-user-btn"
                           onClick={() => onAnswerUserMessage?.(msg.id)}
-                          className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-medium text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)]"
+                          className="vb-fade-up mt-2 inline-flex items-center gap-1.5 rounded-xl bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-medium text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)]"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>Get Answer</span>
@@ -1545,12 +1904,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <article
                     key={msg.id}
                     data-testid="assistant-message"
-                    className="vb-fade-up flex flex-col items-start"
+                    data-streaming={isActiveStreamingAssistant ? 'true' : undefined}
+                    className="vb-message-in flex flex-col items-start"
                   >
                     <div className="w-full">
                       {/* Collapsible Reasoning Trace */}
                       {msg.thinkingTrace && (
-                        <div className="mb-3 rounded-2xl border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)]">
+                        <div className="vb-stream-enter mb-3 rounded-2xl border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)]">
                           <button
                             type="button"
                             data-testid="thinking-trace-toggle"
@@ -1576,7 +1936,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           {thoughtOpen && (
                             <div
                               data-testid="thinking-trace-body"
-                              className="border-t border-[var(--vb-border-subtle)] px-3.5 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[var(--vb-muted)]"
+                              className="vb-fade-up border-t border-[var(--vb-border-subtle)] px-3.5 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[var(--vb-muted)]"
                             >
                               {msg.thinkingTrace}
                             </div>
@@ -1586,7 +1946,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                       {/* Response Body (borderless directly on pure black canvas) */}
                       {msg.isError ? (
-                        <div className="space-y-3 rounded-2xl border border-[var(--vb-danger)]/40 bg-[var(--vb-danger-soft)] p-4">
+                        <div
+                          key="error"
+                          className="vb-stream-enter space-y-3 rounded-2xl border border-[var(--vb-danger)]/40 bg-[var(--vb-danger-soft)] p-4"
+                        >
                           <div className="flex items-start gap-2 text-sm text-[var(--vb-danger-text)]">
                             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vb-danger)]" />
                             <span>{msg.content}</span>
@@ -1605,7 +1968,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             {!isOffline && (
                               <button
                                 type="button"
-                                onClick={() => onSelectModel(DEFAULT_OFFLINE_CHOICE)}
+                                onClick={() => onSelectModel(safeDefaultChoice)}
                                 className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--vb-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--vb-accent-text)] transition-colors hover:opacity-90"
                               >
                                 <Cpu className="h-3.5 w-3.5" />
@@ -1615,9 +1978,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           </div>
                         </div>
                       ) : msg.content ? (
-                        <MarkdownMath content={msg.content} />
+                        <div key="content" className="vb-stream-enter">
+                          <MarkdownMath
+                            content={msg.content}
+                            isStreaming={isActiveStreamingAssistant}
+                          />
+                          {isActiveStreamingAssistant && (
+                            <div
+                              data-testid="streaming-active-indicator"
+                              className="vb-fade-up mt-2 inline-flex items-center gap-2 text-[11px] text-[var(--vb-muted)]"
+                            >
+                              <span className="vb-stream-dot h-1.5 w-1.5 rounded-full bg-[var(--vb-accent-text)]" />
+                              <span>{streamingStatus || 'Generating response...'}</span>
+                            </div>
+                          )}
+                        </div>
                       ) : (
-                        <div className="flex items-center gap-2 py-1 text-xs text-[var(--vb-muted)]">
+                        <div
+                          key="pending"
+                          data-testid="streaming-pending-indicator"
+                          className="vb-stream-enter flex items-center gap-2 py-1 text-xs text-[var(--vb-muted)]"
+                        >
                           <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--vb-accent-text)]" />
                           <span>{streamingStatus || 'Thinking...'}</span>
                         </div>
@@ -1640,7 +2021,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       {msg.sources && msg.sources.length > 0 && (
                         <div
                           data-testid="message-sources"
-                          className="mt-3 border-t border-[var(--vb-border-subtle)] pt-2.5"
+                          className="vb-fade-up mt-3 border-t border-[var(--vb-border-subtle)] pt-2.5"
                         >
                           <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--vb-muted)]">
                             <BookOpen className="h-3 w-3" />
@@ -1673,8 +2054,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       )}
 
                       {/* Quiet Action Bar Beneath Assistant Reply */}
-                      {msg.content && !msg.isError && (
-                        <div className="mt-2 flex items-center gap-1 text-[11px] text-[var(--vb-muted)]">
+                      {msg.content && !msg.isError && !isActiveStreamingAssistant && (
+                        <div className="vb-fade-up mt-2 flex items-center gap-1 text-[11px] text-[var(--vb-muted)]">
                           <button
                             type="button"
                             onClick={() => handleCopyMessage(msg)}

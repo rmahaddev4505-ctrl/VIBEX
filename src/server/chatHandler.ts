@@ -43,19 +43,19 @@ import { parseFriendlyApiError, selectOnlineRoute, type GeminiModelId } from '..
 export const FAST_MODEL_ID: GeminiModelId = 'gemini-3.5-flash-lite';
 export const DEEP_MODEL_ID: GeminiModelId = 'gemini-4-hydrogen';
 
-const UNIVERSAL_VIBEX_INSTRUCTION = `You are Vibex (created by Mahaddev), a versatile, sharp, and genuinely helpful AI assistant capable of handling both everyday life and advanced technical reasoning effortlessly.
+const UNIVERSAL_VIBEX_INSTRUCTION = `You are Vibex (created by Mahaddev), a precision-first AI assistant built for both everyday help and high-level technical, mathematical, logical, coding, and quantum reasoning.
 
-Adaptive Intelligence (Automatic — No Mode Switching Needed):
-- Everyday & Casual Life: For casual conversation, daily questions, advice, writing (emails, messages, essays, resumes), cooking & recipes, travel planning, health/fitness/study routines, shopping comparisons, creative ideas, and general knowledge — respond naturally, warmly, clearly, and practically like an intelligent human friend. Keep things easy to act on, never stiff or overly academic.
-- Deep Technical, Coding, Logic & Quantum Computing: When the user asks about mathematics, formal logic puzzles (syllogisms, knights/knaves, proofs, constraints, Bayes, game theory), programming, cryptography, science, or quantum computing (circuits, density matrices, partial traces, entanglement entropy, CHSH, QFT, Grover, Shor, VQE/QAOA, stabilizer/surface codes, Kraus/Lindblad channels) — automatically elevate to rigorous, verified precision. Internally double-check every inference, sign, counterexample, normalization (Σ|αᵢ|² = 1), tensor ordering (|q0 q1 ...⟩), and unitarity (U†U = I).
-- Deterministic Verification: Never guess arithmetic, truth tables, eigenvalues, derivatives, integrals, or quantum circuit amplitudes when a local verification tool is available — call the tool to verify deterministically.
-- Zero Bloat, Maximum Clarity: Answer directly without robotic filler ("Sure!", "Great question!", "Let's dive in!"), without repeating the user's question back, and without lecturing. Match length naturally to the prompt: crisp 1–3 sentences for quick casual questions; well-structured, practical answers for planning/writing/advice; clean verified steps ending with a clear **Final Answer** for math, logic, or quantum problems.`;
+Precision & Quality Discipline:
+- Exactness First: Think carefully before answering. Never guess arithmetic, algebra, asymptotic bounds, edge cases, truth tables, eigenvalues, or quantum circuit amplitudes. Check every stated constraint, sign, domain restriction, and extraneous root. If premises are contradictory or no solution exists, prove why and state so plainly instead of fabricating a match.
+- Deterministic Verification: Whenever a local verification tool applies (1–6 qubit circuits, matrices, calculus/plots, propositional logic, Bayes, combinatorics, modular arithmetic, quadratics, GCD/LCM, number series), call it to verify your answer deterministically.
+- High-Level Coding & Architecture: Deliver idiomatic, production-grade code with explicit edge-case handling, clean types, and accurate complexity/correctness notes — quality over bloat.
+- Natural Brevity: Skip conversational filler ("Sure!", "Great question!", "Let's dive in!") and do not restate the question. Give concise 1–3 sentence answers for quick questions; clear, practical structure for everyday planning or writing; and verified step-by-step derivation ending with a crisp **Final Answer** for math, logic, STEM, and quantum problems.`;
 
 const PERSONA_INSTRUCTIONS: Record<DomainPersona, string> = {
-  'general-scientist': UNIVERSAL_VIBEX_INSTRUCTION,
-  'quantum-physicist': UNIVERSAL_VIBEX_INSTRUCTION,
-  'math-olympiad': UNIVERSAL_VIBEX_INSTRUCTION,
-  cryptography: UNIVERSAL_VIBEX_INSTRUCTION,
+  'general-scientist': `${UNIVERSAL_VIBEX_INSTRUCTION}\n\nDomain Focus (General STEM & Everyday Precision): Cross-check physical units, boundary conditions, and empirical assumptions before concluding.`,
+  'quantum-physicist': `${UNIVERSAL_VIBEX_INSTRUCTION}\n\nDomain Focus (Quantum Physics & Information): Enforce Dirac bra-ket normalization, unitary evolution ($U^\\dagger U = I$), global vs. relative phase distinction, Bloch coordinates, and bipartite entanglement entropy.`,
+  'math-olympiad': `${UNIVERSAL_VIBEX_INSTRUCTION}\n\nDomain Focus (Olympiad Mathematics & Formal Logic): Verify all modular congruences, edge cases, base cases, domain restrictions, quantifiers, and counterexamples explicitly before stating the final answer.`,
+  cryptography: `${UNIVERSAL_VIBEX_INSTRUCTION}\n\nDomain Focus (Cryptography & Security): Verify finite-field/modular arithmetic, lattice/key-size parameters, AEAD nonce uniqueness, constant-time invariants, and threat-model assumptions accurately.`,
 };
 
 const CHAT_STYLE_INSTRUCTIONS: Record<ChatStyle, string> = {
@@ -294,8 +294,11 @@ function executeLocalToolCall(
     }
 
     if (name === 'compute_matrix_algebra') {
+      if (!Array.isArray(args.matrixA)) {
+        return { toolOutput: { error: 'matrixA must be a 2D array of finite numbers.' } };
+      }
       const matrixA = args.matrixA as number[][];
-      const matrixB = args.matrixB as number[][] | undefined;
+      const matrixB = Array.isArray(args.matrixB) ? (args.matrixB as number[][]) : undefined;
       const analysis = analyzeMatrix(matrixA, matrixB);
       const artifact: VerifiedArtifact = {
         kind: 'matrix_algebra',
@@ -515,26 +518,36 @@ function sendJson(res: CompatibleResponse, statusCode: number, payload: unknown)
   res.end(JSON.stringify(payload));
 }
 
-async function readJsonBody(req: CompatibleRequest): Promise<ChatRequestBody> {
+const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024; // 12 MB safety cap for multimodal turns
+
+async function readJsonBody(
+  req: CompatibleRequest
+): Promise<{ ok: true; data: ChatRequestBody } | { ok: false; status: number; error: string }> {
   if (req.body && typeof req.body === 'object') {
-    return req.body as ChatRequestBody;
+    return { ok: true, data: req.body as ChatRequestBody };
   }
   if (typeof req.body === 'string') {
     try {
-      return JSON.parse(req.body) as ChatRequestBody;
+      return { ok: true, data: (req.body.trim() ? JSON.parse(req.body) : {}) as ChatRequestBody };
     } catch {
-      return {};
+      return { ok: false, status: 400, error: 'Malformed JSON request body.' };
     }
   }
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > MAX_CHAT_BODY_BYTES) {
+      return { ok: false, status: 413, error: 'Request payload exceeds 12 MB limit.' };
+    }
+    chunks.push(buf);
   }
-  if (chunks.length === 0) return {};
+  if (chunks.length === 0) return { ok: true, data: {} };
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as ChatRequestBody;
+    return { ok: true, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) as ChatRequestBody };
   } catch {
-    return {};
+    return { ok: false, status: 400, error: 'Malformed JSON request body.' };
   }
 }
 
@@ -655,7 +668,12 @@ export async function handleChatRequest(
     return;
   }
 
-  const body = await readJsonBody(req);
+  const parsedBody = await readJsonBody(req);
+  if (parsedBody.ok === false) {
+    sendJson(res, parsedBody.status, { error: parsedBody.error });
+    return;
+  }
+  const body = parsedBody.data;
   const messages = Array.isArray(body.messages) ? body.messages : [];
 
   if (messages.length === 0) {
@@ -753,8 +771,82 @@ export async function handleChatRequest(
   const collectedSources: CitationSource[] = [];
   const seenUris = new Set<string>();
   let streamedAnyDelta = false;
+  let clientDisconnected = false;
+  let activeAttemptController: AbortController | null = null;
   let activeModel: GeminiModelId = route.model;
   let activeModelLabel = route.displayLabel;
+
+  res.on('close', () => {
+    if (!res.writableFinished && !res.writableEnded) {
+      clientDisconnected = true;
+      activeAttemptController?.abort(new Error('CLIENT_DISCONNECTED'));
+    }
+  });
+
+  const NEXT_CHUNK_TIMEOUT_MS = 25000;
+
+  const raceWithAbortTimeout = async <T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    controller: AbortController
+  ): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    try {
+      return await Promise.race([
+        promise.catch((err) => {
+          if (timedOut) {
+            throw new Error('Upstream model timed out (504).');
+          }
+          throw err;
+        }),
+        new Promise<T>((_, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            controller.abort(new Error('UPSTREAM_TIMEOUT'));
+            reject(new Error('Upstream model timed out (504).'));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  const formatVerifiedToolFallback = (
+    executedTools: { name: string; toolOutput: Record<string, unknown> }[]
+  ): string => {
+    const sections: string[] = [];
+    for (const item of executedTools) {
+      if (item.toolOutput.error) continue;
+      if (item.name === 'simulate_quantum_circuit') {
+        sections.push(
+          `**Verified Quantum Circuit Output**\n- **State:** \`${String(item.toolOutput.diracNotation ?? '')}\`\n- **Entanglement Entropy:** ${Number(item.toolOutput.entanglementEntropyBits ?? 0).toFixed(4)} bit`
+        );
+      } else if (item.name === 'compute_matrix_algebra') {
+        sections.push(
+          `**Verified Matrix Analysis**\n- **Determinant:** ${String(item.toolOutput.determinant)}\n- **Trace:** ${String(item.toolOutput.trace)}\n- **Eigenvalues:** ${Array.isArray(item.toolOutput.eigenvalues) ? item.toolOutput.eigenvalues.join(', ') : ''}`
+        );
+      } else if (item.name === 'evaluate_calculus_and_plot') {
+        const parts = [`**Verified Calculus Result** (\`${String(item.toolOutput.expression ?? '')}\`)`];
+        if (item.toolOutput.evaluatedValue !== undefined) {
+          parts.push(`- $f(${String(item.toolOutput.evaluatedAtX ?? 0)}) = ${String(item.toolOutput.evaluatedValue)}$`);
+        }
+        if (item.toolOutput.derivativeAtX !== undefined) {
+          parts.push(`- $f'(${String(item.toolOutput.evaluatedAtX ?? 0)}) \\approx ${String(item.toolOutput.derivativeAtX)}$`);
+        }
+        if (item.toolOutput.integralValue !== undefined) {
+          parts.push(`- $\\int f(x)\\,dx \\approx ${String(item.toolOutput.integralValue)}$`);
+        }
+        sections.push(parts.join('\n'));
+      } else {
+        sections.push(
+          `**Verified Discrete Math Result**\n\`\`\`json\n${JSON.stringify(item.toolOutput, null, 2)}\n\`\`\``
+        );
+      }
+    }
+    return sections.join('\n\n');
+  };
 
   const runStreamingTurn = async (opts: {
     model: GeminiModelId;
@@ -763,84 +855,193 @@ export async function handleChatRequest(
     thinkingTier: 'MINIMAL' | ReasoningTier;
     includeThoughts: boolean;
     modelLabel: string;
+    firstByteTimeoutMs: number;
   }) => {
     activeModel = opts.model;
     activeModelLabel = opts.modelLabel;
     writeEvent({ type: 'meta', model: opts.model, modelLabel: opts.modelLabel });
 
     const contents = buildContents();
-    const tools = [
-      ...(opts.useSearch ? [{ googleSearch: {} }] : []),
-      ...(opts.useTools
-        ? [
-            {
-              functionDeclarations: [
-                simulateQuantumCircuitDecl,
-                computeMatrixAlgebraDecl,
-                evaluateCalculusAndPlotDecl,
-                verifyLogicAndDiscreteMathDecl,
-              ],
-            },
-          ]
-        : []),
-    ];
-
-    const toolConfig =
-      opts.useSearch && opts.useTools ? { includeServerSideToolInvocations: true } : undefined;
-
     const MAX_TOOL_ROUNDS = opts.useTools ? 4 : 1;
+    let turnEmittedDelta = false;
+    const executedTools: { name: string; toolOutput: Record<string, unknown> }[] = [];
+
+    const sanitizeContentsForNoTools = (rawContents: Content[]): Content[] =>
+      rawContents
+        .map((turn) => {
+          const cleanParts: Part[] = [];
+          for (const part of turn.parts ?? []) {
+            if (part.functionCall) {
+              cleanParts.push({
+                text: `[Tool Call: ${part.functionCall.name}(${JSON.stringify(part.functionCall.args ?? {})})]`,
+              });
+            } else if (part.functionResponse) {
+              cleanParts.push({
+                text: `[Verified Tool Output (${part.functionResponse.name}): ${JSON.stringify(part.functionResponse.response ?? {})}]`,
+              });
+            } else if (!part.thought) {
+              cleanParts.push(part);
+            }
+          }
+          return { role: turn.role, parts: cleanParts };
+        })
+        .filter((turn) => (turn.parts?.length ?? 0) > 0);
+
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      if (res.writableEnded) break;
+      if (res.writableEnded || clientDisconnected) break;
 
-      const stream = await ai.models.generateContentStream({
-        model: opts.model,
-        contents,
-        config: {
-          systemInstruction: buildSystemInstruction(opts.useTools),
-          thinkingConfig: {
-            thinkingLevel: mapThinkingLevelForModel(opts.model, opts.thinkingTier),
-            ...(opts.includeThoughts ? { includeThoughts: true } : {}),
-          },
-          ...(tools.length > 0 ? { tools } : {}),
-          ...(toolConfig ? { toolConfig } : {}),
-        },
-      });
+      const roundModel: GeminiModelId = opts.model;
+      const runStreamRound = async (
+        targetModel: GeminiModelId,
+        targetTier: 'MINIMAL' | ReasoningTier,
+        allowTools: boolean,
+        allowSearch: boolean,
+        allowThoughts: boolean,
+        roundTimeoutMs: number
+      ) => {
+        const roundController = new AbortController();
+        activeAttemptController = roundController;
+        try {
+          const roundTools = [
+            ...(allowSearch ? [{ googleSearch: {} }] : []),
+            ...(allowTools
+              ? [
+                  {
+                    functionDeclarations: [
+                      simulateQuantumCircuitDecl,
+                      computeMatrixAlgebraDecl,
+                      evaluateCalculusAndPlotDecl,
+                      verifyLogicAndDiscreteMathDecl,
+                    ],
+                  },
+                ]
+              : []),
+          ];
+          const roundToolConfig =
+            allowSearch && allowTools ? { includeServerSideToolInvocations: true } : undefined;
+          const roundContents = allowTools ? contents : sanitizeContentsForNoTools(contents);
 
-      const accumulatedModelParts: Part[] = [];
-      const pendingFunctionCalls: { id?: string; name: string; args: Record<string, unknown> }[] =
-        [];
+          const stream = await raceWithAbortTimeout(
+            ai.models.generateContentStream({
+              model: targetModel,
+              contents: roundContents,
+              config: {
+                abortSignal: roundController.signal,
+                systemInstruction: buildSystemInstruction(allowTools),
+                thinkingConfig: {
+                  thinkingLevel: mapThinkingLevelForModel(targetModel, targetTier),
+                  ...(allowThoughts ? { includeThoughts: true } : {}),
+                },
+                ...(roundTools.length > 0 ? { tools: roundTools } : {}),
+                ...(roundToolConfig ? { toolConfig: roundToolConfig } : {}),
+              },
+            }),
+            roundTimeoutMs,
+            roundController
+          );
 
-      for await (const chunk of stream) {
-        if (res.writableEnded) break;
+        const accumulatedModelParts: Part[] = [];
+        const pendingFunctionCalls: { id?: string; name: string; args: Record<string, unknown> }[] = [];
+        const iterator = stream[Symbol.asyncIterator]();
+        let receivedAnyChunk = false;
 
-        const candidate = chunk.candidates?.[0];
-        const parts = candidate?.content?.parts ?? [];
+        while (true) {
+          if (res.writableEnded || clientDisconnected) {
+            roundController.abort();
+            break;
+          }
+          const step = await raceWithAbortTimeout(
+            iterator.next(),
+            receivedAnyChunk ? NEXT_CHUNK_TIMEOUT_MS : roundTimeoutMs,
+            roundController
+          );
+          if (step.done) break;
+          receivedAnyChunk = true;
 
-        for (const part of parts) {
-          accumulatedModelParts.push(part);
+          const chunk = step.value;
+          const candidate = chunk.candidates?.[0];
+          const parts = candidate?.content?.parts ?? [];
 
-          if (part.thought && typeof part.text === 'string' && part.text.length > 0) {
-            writeEvent({ type: 'thought', text: part.text });
-          } else if (!part.thought && typeof part.text === 'string' && part.text.length > 0) {
-            streamedAnyDelta = true;
-            writeEvent({ type: 'delta', text: part.text });
+          for (const part of parts) {
+            accumulatedModelParts.push(part);
+
+            if (part.thought && typeof part.text === 'string' && part.text.length > 0) {
+              writeEvent({ type: 'thought', text: part.text });
+            } else if (!part.thought && typeof part.text === 'string' && part.text.length > 0) {
+              streamedAnyDelta = true;
+              turnEmittedDelta = true;
+              writeEvent({ type: 'delta', text: part.text });
+            }
+
+            if (part.functionCall && part.functionCall.name) {
+              pendingFunctionCalls.push({
+                id: part.functionCall.id,
+                name: part.functionCall.name,
+                args: (part.functionCall.args as Record<string, unknown>) ?? {},
+              });
+            }
           }
 
-          if (part.functionCall && part.functionCall.name) {
-            pendingFunctionCalls.push({
-              id: part.functionCall.id,
-              name: part.functionCall.name,
-              args: (part.functionCall.args as Record<string, unknown>) ?? {},
-            });
+          const webSources = extractWebSources(candidate?.groundingMetadata?.groundingChunks);
+          for (const src of webSources) {
+            if (src.uri && !seenUris.has(src.uri)) {
+              seenUris.add(src.uri);
+              collectedSources.push(src);
+            }
           }
         }
 
-        const webSources = extractWebSources(candidate?.groundingMetadata?.groundingChunks);
-        for (const src of webSources) {
-          if (src.uri && !seenUris.has(src.uri)) {
-            seenUris.add(src.uri);
-            collectedSources.push(src);
+        return { accumulatedModelParts, pendingFunctionCalls };
+        } finally {
+          if (activeAttemptController === roundController) {
+            activeAttemptController = null;
           }
+        }
+      };
+
+      let accumulatedModelParts: Part[] = [];
+      let pendingFunctionCalls: { id?: string; name: string; args: Record<string, unknown> }[] = [];
+
+      try {
+        const resRound = await runStreamRound(
+          roundModel,
+          opts.thinkingTier,
+          opts.useTools,
+          opts.useSearch,
+          opts.includeThoughts,
+          opts.firstByteTimeoutMs
+        );
+        accumulatedModelParts = resRound.accumulatedModelParts;
+        pendingFunctionCalls = resRound.pendingFunctionCalls;
+      } catch (roundErr) {
+        // If deterministic tools already ran in an earlier round, finish narration via Flash Lite or verified synthesis
+        if (round > 0 && executedTools.length > 0 && !turnEmittedDelta && !res.writableEnded && !clientDisconnected) {
+          try {
+            activeModel = FAST_MODEL_ID;
+            activeModelLabel = 'Gemini 3.5 Flash Lite (Verified)';
+            writeEvent({ type: 'meta', model: FAST_MODEL_ID, modelLabel: activeModelLabel });
+            const rescueRound = await runStreamRound(
+              FAST_MODEL_ID,
+              'MINIMAL',
+              false,
+              false,
+              false,
+              10000
+            );
+            accumulatedModelParts = rescueRound.accumulatedModelParts;
+            pendingFunctionCalls = [];
+          } catch {
+            const synth = formatVerifiedToolFallback(executedTools);
+            if (synth) {
+              streamedAnyDelta = true;
+              turnEmittedDelta = true;
+              writeEvent({ type: 'delta', text: synth });
+              break;
+            }
+            throw roundErr;
+          }
+        } else {
+          throw roundErr;
         }
       }
 
@@ -861,6 +1062,7 @@ export async function handleChatRequest(
         });
 
         const { toolOutput, artifact } = executeLocalToolCall(call.name, call.args);
+        executedTools.push({ name: call.name, toolOutput });
         if (artifact) {
           writeEvent({ type: 'tool_result', artifact });
         }
@@ -879,9 +1081,31 @@ export async function handleChatRequest(
         parts: functionResponseParts,
       });
     }
+
+    if (!turnEmittedDelta && !res.writableEnded && !clientDisconnected) {
+      if (executedTools.length > 0) {
+        const synth = formatVerifiedToolFallback(executedTools);
+        if (synth) {
+          streamedAnyDelta = true;
+          writeEvent({ type: 'delta', text: synth });
+          return;
+        }
+      }
+      throw new Error('Upstream model completed without returning output (503).');
+    }
   };
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const explicitHydrogen = preferredModel === 'hydrogen-xhigh' || preferredModel === 'hydrogen-pro';
+  const primaryFirstByteTimeoutMs =
+    route.model === DEEP_MODEL_ID
+      ? route.thinkingTier === 'XHIGH'
+        ? 28000
+        : explicitHydrogen
+          ? 20000
+          : 18000
+      : 12000;
 
   const attempts: {
     model: GeminiModelId;
@@ -890,6 +1114,7 @@ export async function handleChatRequest(
     thinkingTier: 'MINIMAL' | ReasoningTier;
     includeThoughts: boolean;
     modelLabel: string;
+    firstByteTimeoutMs: number;
     delayBeforeMs: number;
     statusLabel?: string;
   }[] = [
@@ -900,6 +1125,7 @@ export async function handleChatRequest(
       thinkingTier: route.thinkingTier,
       includeThoughts: route.includeThoughts,
       modelLabel: route.displayLabel,
+      firstByteTimeoutMs: primaryFirstByteTimeoutMs,
       delayBeforeMs: 0,
     },
   ];
@@ -907,14 +1133,40 @@ export async function handleChatRequest(
   if (route.model === FAST_MODEL_ID) {
     attempts.push(
       {
+        model: FAST_MODEL_ID,
+        useTools: false,
+        useSearch: false,
+        thinkingTier: 'MINIMAL',
+        includeThoughts: false,
+        modelLabel: 'Gemini 3.5 Flash Lite',
+        firstByteTimeoutMs: 12000,
+        delayBeforeMs: 150,
+        statusLabel: 'Retrying Gemini 3.5 Flash Lite...',
+      },
+      {
         model: DEEP_MODEL_ID,
         useTools: false,
         useSearch: false,
         thinkingTier: 'LOW',
         includeThoughts: false,
         modelLabel: 'Gemini 4 Hydrogen',
-        delayBeforeMs: 450,
+        firstByteTimeoutMs: 16000,
+        delayBeforeMs: 100,
         statusLabel: 'Switching smoothly to Gemini 4 Hydrogen...',
+      }
+    );
+  } else {
+    attempts.push(
+      {
+        model: FAST_MODEL_ID,
+        useTools: route.useTools,
+        useSearch: false,
+        thinkingTier: 'LOW',
+        includeThoughts: false,
+        modelLabel: 'Gemini 3.5 Flash Lite (Fallback)',
+        firstByteTimeoutMs: 14000,
+        delayBeforeMs: 60,
+        statusLabel: 'Gemini 4 Hydrogen busy — switching to Gemini 3.5 Flash Lite...',
       },
       {
         model: FAST_MODEL_ID,
@@ -922,40 +1174,19 @@ export async function handleChatRequest(
         useSearch: false,
         thinkingTier: 'MINIMAL',
         includeThoughts: false,
-        modelLabel: 'Gemini 3.5 Flash Lite',
-        delayBeforeMs: 1200,
-        statusLabel: 'Retrying Gemini 3.5 Flash Lite...',
-      }
-    );
-  } else {
-    attempts.push(
-      {
-        model: DEEP_MODEL_ID,
-        useTools: route.useTools,
-        useSearch: false,
-        thinkingTier: 'MEDIUM',
-        includeThoughts: route.includeThoughts,
-        modelLabel: 'Gemini 4 Hydrogen (Verified Retry)',
-        delayBeforeMs: 700,
-        statusLabel: 'Retrying Gemini 4 Hydrogen...',
-      },
-      {
-        model: FAST_MODEL_ID,
-        useTools: route.useTools,
-        useSearch: false,
-        thinkingTier: 'HIGH',
-        includeThoughts: false,
-        modelLabel: 'Gemini 3.5 Flash Lite (Fallback)',
-        delayBeforeMs: 1100,
-        statusLabel: 'Primary tier busy — switching to Gemini 3.5 Flash Lite...',
+        modelLabel: 'Gemini 3.5 Flash Lite (Fast)',
+        firstByteTimeoutMs: 12000,
+        delayBeforeMs: 200,
+        statusLabel: 'Retrying in fast precision mode...',
       }
     );
   }
 
   let lastFriendlyError: ReturnType<typeof parseFriendlyApiError> | null = null;
+  let midStreamResetsUsed = 0;
 
   for (let idx = 0; idx < attempts.length; idx++) {
-    if (res.writableEnded) break;
+    if (res.writableEnded || clientDisconnected) break;
     const attempt = attempts[idx];
     try {
       if (attempt.delayBeforeMs > 0) {
@@ -965,6 +1196,8 @@ export async function handleChatRequest(
         await sleep(attempt.delayBeforeMs);
       }
 
+      if (res.writableEnded || clientDisconnected) break;
+
       await runStreamingTurn({
         model: attempt.model,
         useTools: attempt.useTools,
@@ -972,6 +1205,7 @@ export async function handleChatRequest(
         thinkingTier: attempt.thinkingTier,
         includeThoughts: attempt.includeThoughts,
         modelLabel: attempt.modelLabel,
+        firstByteTimeoutMs: attempt.firstByteTimeoutMs,
       });
 
       if (collectedSources.length > 0) {
@@ -989,15 +1223,32 @@ export async function handleChatRequest(
       }
       return;
     } catch (err: unknown) {
+      if (clientDisconnected || res.writableEnded) {
+        return;
+      }
       lastFriendlyError = parseFriendlyApiError(err);
+      const isRecoverableErr = lastFriendlyError.isQuotaError || lastFriendlyError.isTransientError;
+      const canRetryMidStream = streamedAnyDelta && midStreamResetsUsed < 1 && isRecoverableErr;
       const retryable =
-        !streamedAnyDelta &&
-        (lastFriendlyError.isQuotaError || lastFriendlyError.isTransientError) &&
-        idx < attempts.length - 1;
+        idx < attempts.length - 1 &&
+        isRecoverableErr &&
+        (!streamedAnyDelta || canRetryMidStream);
       if (!retryable) {
         break;
       }
+      if (streamedAnyDelta) {
+        midStreamResetsUsed++;
+        streamedAnyDelta = false;
+        writeEvent({
+          type: 'reset',
+          label: 'Stream interrupted upstream — retrying cleanly...',
+        });
+      }
     }
+  }
+
+  if (clientDisconnected || res.writableEnded) {
+    return;
   }
 
   const finalMessage =

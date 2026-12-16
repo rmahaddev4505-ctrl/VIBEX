@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canAutoFallbackToLocal,
   detectInstallPlatform,
   getRecommendedDtypes,
   resolveAutoFallbackOfflineModel,
@@ -84,3 +85,12 @@ test('resolveAutoFallbackOfflineModel prefers already-loaded model over default 
   assert.equal(resolveAutoFallbackOfflineModel('offline-qwen3-4b', 'offline-qwen3-1.7b'), 'offline-qwen3-4b');
   assert.equal(resolveAutoFallbackOfflineModel(null, 'offline-qwen3-1.7b'), 'offline-qwen3-1.7b');
 });
+
+test('canAutoFallbackToLocal surfaces real online errors when no local model or exact solver is ready', () => {
+  const err503 = new Error('503 Service Unavailable');
+  assert.equal(canAutoFallbackToLocal(err503, true, false, false), false);
+  assert.equal(canAutoFallbackToLocal(err503, true, true, false), true);
+  assert.equal(canAutoFallbackToLocal(err503, true, false, true), true);
+  assert.equal(canAutoFallbackToLocal(err503, false, false, false), true);
+});
+

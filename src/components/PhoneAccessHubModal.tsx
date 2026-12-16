@@ -29,8 +29,14 @@ import type { LocalLlmState, OfflineModelChoice } from '../types';
 import {
   DEFAULT_OFFLINE_CHOICE,
   OFFLINE_MODEL_CATALOG,
+  SAFE_COMPACT_OFFLINE_CHOICE,
   getOfflineModelInfo,
 } from '../lib/browserLlmClient';
+import {
+  evaluateOfflineModelCompatibility,
+  getSafeDefaultOfflineChoice,
+  type DeviceCapabilityProfile,
+} from '../lib/localDeviceProfile';
 import type { InstallPlatform } from '../lib/offlineReasoning';
 import {
   buildAccessiblePhoneUrl,
@@ -67,7 +73,10 @@ interface PhoneAccessHubModalProps {
   onInstallPWA: () => Promise<boolean>;
   onOpenApkBuilder: () => void;
   localLlmState: LocalLlmState;
-  onLoadLocalLlm: (choiceId?: OfflineModelChoice) => void;
+  deviceProfile: DeviceCapabilityProfile;
+  onLoadLocalLlm: (choiceId?: OfflineModelChoice, forceUnsafe?: boolean) => void;
+  onUnloadLocalLlm: () => void;
+  onClearLocalLlmCache?: () => Promise<number | void>;
   onSelectOfflineModel: (choiceId: OfflineModelChoice) => void;
   firebaseUser: User | null;
   authBusy: boolean;
@@ -86,7 +95,10 @@ export const PhoneAccessHubModal: React.FC<PhoneAccessHubModalProps> = ({
   onInstallPWA,
   onOpenApkBuilder,
   localLlmState,
+  deviceProfile,
   onLoadLocalLlm,
+  onUnloadLocalLlm,
+  onClearLocalLlmCache,
   onSelectOfflineModel,
   firebaseUser,
   authBusy,
@@ -95,8 +107,12 @@ export const PhoneAccessHubModal: React.FC<PhoneAccessHubModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<PhoneHubTab>(initialTab);
   const [guidePlatform, setGuidePlatform] = useState<InstallPlatform>(platform);
+  const safeDefaultChoice = useMemo(
+    () => getSafeDefaultOfflineChoice(deviceProfile),
+    [deviceProfile]
+  );
   const [selectedCacheModel, setSelectedCacheModel] = useState<OfflineModelChoice>(
-    DEFAULT_OFFLINE_CHOICE
+    () => safeDefaultChoice || DEFAULT_OFFLINE_CHOICE
   );
   const [launchOfflineByDefault, setLaunchOfflineByDefault] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -126,15 +142,35 @@ export const PhoneAccessHubModal: React.FC<PhoneAccessHubModalProps> = ({
     if (open) {
       setActiveTab(initialTab);
       setGuidePlatform(platform);
+      if (localLlmState.status === 'idle') {
+        setSelectedCacheModel(safeDefaultChoice);
+      }
+    } else {
+      setSelectedCacheModel(safeDefaultChoice);
     }
-  }, [open, initialTab, platform]);
+  }, [open, initialTab, platform, safeDefaultChoice, localLlmState.status]);
 
   const selectedModelInfo = useMemo(
     () => getOfflineModelInfo(selectedCacheModel),
     [selectedCacheModel]
   );
+  const selectedModelCompatibility = useMemo(
+    () => evaluateOfflineModelCompatibility(selectedCacheModel, deviceProfile),
+    [selectedCacheModel, deviceProfile]
+  );
+  const hubOfflineModels = useMemo(() => {
+    const preferredIds: OfflineModelChoice[] = [
+      SAFE_COMPACT_OFFLINE_CHOICE,
+      'offline-gemma3-1b',
+      'offline-qwen3-1.7b',
+      'offline-deepseek-r1-1.5b',
+    ];
+    return preferredIds
+      .map((id) => OFFLINE_MODEL_CATALOG.find((m) => m.choiceId === id))
+      .filter((m): m is (typeof OFFLINE_MODEL_CATALOG)[number] => Boolean(m));
+  }, []);
   const isSelectedModelCached =
-    localLlmState.status === 'ready' &&
+    (localLlmState.status === 'ready' || localLlmState.status === 'generating') &&
     localLlmState.modelId === selectedModelInfo.hfModelId;
 
   // Public URL works for everyone with zero seat limit
@@ -619,10 +655,13 @@ export const PhoneAccessHubModal: React.FC<PhoneAccessHubModalProps> = ({
                 </p>
 
                 <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {OFFLINE_MODEL_CATALOG.slice(0, 4).map((m) => {
+                  {hubOfflineModels.map((m) => {
                     const picked = selectedCacheModel === m.choiceId;
                     const cached =
-                      localLlmState.status === 'ready' && localLlmState.modelId === m.hfModelId;
+                      (localLlmState.status === 'ready' || localLlmState.status === 'generating') &&
+                      localLlmState.modelId === m.hfModelId;
+                    const compat = evaluateOfflineModelCompatibility(m.choiceId, deviceProfile);
+                    const isBestFit = m.choiceId === safeDefaultChoice;
                     return (
                       <button
                         key={m.choiceId}
@@ -645,16 +684,22 @@ export const PhoneAccessHubModal: React.FC<PhoneAccessHubModalProps> = ({
                             <span className="truncate">{m.shortLabel}</span>
                           </span>
                           <span className="shrink-0 font-mono text-[10px] text-[var(--vb-muted)]">
-                            {cached ? 'Cached' : m.sizeLabel}
+                            {cached ? 'Ready' : isBestFit ? `Best · ${m.sizeLabel}` : m.sizeLabel}
                           </span>
                         </div>
                         <span className="mt-0.5 line-clamp-1 text-[10px] text-[var(--vb-muted)]">
-                          {m.tierBadge} · {m.description}
+                          {compat.badgeText} · {m.description}
                         </span>
                       </button>
                     );
                   })}
                 </div>
+
+                {selectedModelCompatibility.level === 'unsafe' && !isSelectedModelCached && (
+                  <p className="mt-2 rounded-lg border border-[var(--vb-danger)]/35 bg-[var(--vb-danger-soft)] px-2.5 py-1.5 text-[10px] text-[var(--vb-danger-text)]">
+                    {selectedModelCompatibility.reason}
+                  </p>
+                )}
 
                 {localLlmState.status === 'downloading' && (
                   <div className="mt-2.5">
@@ -671,29 +716,54 @@ export const PhoneAccessHubModal: React.FC<PhoneAccessHubModalProps> = ({
                 )}
 
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="hub-cache-offline-model-btn"
-                    disabled={
-                      isSelectedModelCached ||
-                      localLlmState.status === 'downloading' ||
-                      localLlmState.status === 'generating'
-                    }
-                    onClick={() => {
-                      onSelectOfflineModel(selectedCacheModel);
-                      onLoadLocalLlm(selectedCacheModel);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--vb-accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)] disabled:opacity-50"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>
-                      {isSelectedModelCached
-                        ? `${selectedModelInfo.shortLabel} Ready Offline`
-                        : localLlmState.status === 'downloading'
+                  {isSelectedModelCached ? (
+                    <button
+                      type="button"
+                      onClick={onUnloadLocalLlm}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-surface)] px-3 py-1.5 text-[11px] font-semibold text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+                    >
+                      <span>Free RAM (Unload)</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="hub-cache-offline-model-btn"
+                      disabled={
+                        localLlmState.status === 'downloading' ||
+                        localLlmState.status === 'generating'
+                      }
+                      onClick={() => {
+                        const target =
+                          selectedModelCompatibility.level === 'unsafe'
+                            ? safeDefaultChoice
+                            : selectedCacheModel;
+                        setSelectedCacheModel(target);
+                        onSelectOfflineModel(target);
+                        onLoadLocalLlm(target);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--vb-accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)] disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>
+                        {localLlmState.status === 'downloading'
                           ? `Downloading (${localLlmState.progress}%)`
-                          : `Download ${selectedModelInfo.shortLabel} (${selectedModelInfo.sizeLabel})`}
-                    </span>
-                  </button>
+                          : selectedModelCompatibility.level === 'unsafe'
+                            ? `Use Safe ${getOfflineModelInfo(safeDefaultChoice).shortLabel}`
+                            : `Download ${selectedModelInfo.shortLabel} (${selectedModelInfo.sizeLabel})`}
+                      </span>
+                    </button>
+                  )}
+                  {onClearLocalLlmCache && localLlmState.status !== 'downloading' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onClearLocalLlmCache();
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)]"
+                    >
+                      <span>Clear Cache</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -813,7 +883,7 @@ export const PhoneAccessHubModal: React.FC<PhoneAccessHubModalProps> = ({
                       )}
                     </div>
                     {vercelInputError ? (
-                      <p className="mt-1 text-[10px] text-rose-400">{vercelInputError}</p>
+                      <p className="mt-1 text-[10px] text-[var(--vb-danger-text)]">{vercelInputError}</p>
                     ) : (
                       <p className="mt-1 text-[10px] leading-relaxed text-[var(--vb-muted)]">
                         Deploy to Vercel (build: <strong>npm run build</strong>, output:{' '}

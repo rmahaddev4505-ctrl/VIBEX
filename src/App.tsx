@@ -56,15 +56,19 @@ import {
   browserLlmClient,
   DEFAULT_OFFLINE_CHOICE,
   getOfflineModelInfo,
+  SAFE_COMPACT_OFFLINE_CHOICE,
   type LocalLlmMessage,
 } from './lib/browserLlmClient';
+import type { DeviceCapabilityProfile } from './lib/localDeviceProfile';
 import {
+  canAutoFallbackToLocal,
   resolveAutoFallbackOfflineModel,
-  shouldAutoFallbackToOffline,
   splitThinkingStream,
 } from './lib/offlineReasoning';
 import { parseFriendlyApiError } from './lib/chatRouter';
 import { streamOnlineChat } from './lib/chatStreamClient';
+import { createEncryptedVaultBackup, parseAndDecryptVaultBackup } from './lib/encryptedBackup';
+import { buildExportFilename, triggerBlobDownload } from './lib/exportReports';
 import {
   DEFAULT_ANDROID_BUILD_CONFIG,
   type AndroidBuildConfig,
@@ -249,7 +253,7 @@ export default function App() {
     }
     return 'auto';
   });
-  const [reasoningLevel, setReasoningLevel] = useState<ReasoningTier>('HIGH');
+  const [reasoningLevel, setReasoningLevel] = useState<ReasoningTier>('MEDIUM');
   const [persona, setPersona] = useState<DomainPersona>('quantum-physicist');
   const [chatStyle, setChatStyle] = useState<ChatStyle>('casual');
   const [enableSearch, setEnableSearch] = useState<boolean>(false);
@@ -258,6 +262,15 @@ export default function App() {
   const [externalCircuit, setExternalCircuit] = useState<ExternalQuantumCircuit | null>(null);
   const [localLlmState, setLocalLlmState] = useState<LocalLlmState>(() =>
     browserLlmClient.getState()
+  );
+  const [cachedOfflineModels, setCachedOfflineModels] = useState<OfflineModelChoice[]>(() =>
+    browserLlmClient.getCachedModelChoices()
+  );
+  const [deviceProfile, setDeviceProfile] = useState<DeviceCapabilityProfile>(() =>
+    browserLlmClient.getDeviceProfileSnapshot()
+  );
+  const [crashRecoveryNotice, setCrashRecoveryNotice] = useState<string | null>(() =>
+    browserLlmClient.getCrashRecoveryNotice()
   );
 
   // Firebase Auth & cloud sync state
@@ -334,6 +347,46 @@ export default function App() {
   }, [activeSessionId, sessions]);
 
   useEffect(() => browserLlmClient.subscribe(setLocalLlmState), []);
+  useEffect(() => browserLlmClient.subscribeCachedModels(setCachedOfflineModels), []);
+
+  useEffect(() => {
+    let active = true;
+    void browserLlmClient.ensureDeviceProfile().then((prof) => {
+      if (!active) return;
+      setDeviceProfile(prof);
+
+      const crashNotice = browserLlmClient.getCrashRecoveryNotice();
+      if (crashNotice) {
+        setCrashRecoveryNotice(crashNotice);
+        setPreferredOfflineModel(SAFE_COMPACT_OFFLINE_CHOICE);
+        try {
+          localStorage.setItem(PREFERRED_OFFLINE_MODEL_KEY, SAFE_COMPACT_OFFLINE_CHOICE);
+        } catch {
+          // ignore storage errors
+        }
+        setSelectedModel((prev) =>
+          prev.startsWith('offline-') ? SAFE_COMPACT_OFFLINE_CHOICE : prev
+        );
+        return;
+      }
+
+      // If no custom offline model preference was saved yet, adapt default to the user's device RAM/WebGPU
+      let hasSavedPref = false;
+      try {
+        hasSavedPref = Boolean(localStorage.getItem(PREFERRED_OFFLINE_MODEL_KEY));
+      } catch {
+        hasSavedPref = false;
+      }
+      if (!hasSavedPref) {
+        const safeDefault = browserLlmClient.getSafeDefaultChoice();
+        setPreferredOfflineModel(safeDefault);
+        setSelectedModel((prev) => (prev === DEFAULT_OFFLINE_CHOICE ? safeDefault : prev));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Subscribe to Firebase Auth & complete any redirect sign-in on startup
   useEffect(() => {
@@ -414,7 +467,7 @@ export default function App() {
         if (cancelled) return;
         profileReadyUidRef.current = firebaseUser.uid;
         if (isOnline && prefs.preferredEngine === 'local-offline') {
-          setSelectedModel(DEFAULT_OFFLINE_CHOICE);
+          setSelectedModel(browserLlmClient.getSafeDefaultChoice());
         }
         setChatStyle(prefs.preferredStyle);
 
@@ -718,6 +771,79 @@ export default function App() {
     setActiveSessionId(fresh.id);
   };
 
+  const handleExportEncryptedVault = useCallback(
+    async (customPassphrase?: string) => {
+      const trimmed = customPassphrase?.trim() ?? '';
+      if (trimmed && trimmed.length < 4) {
+        throw new Error('Backup passphrase must be at least 4 characters long.');
+      }
+      const cryptoKey = trimmed || resolveActiveCryptoKey(activePasscode);
+      const { backup, serializedJson } = await createEncryptedVaultBackup({
+        sessions,
+        knowledgeDocs: userRagDocs,
+        passphrase: cryptoKey,
+        passcodeProtected: Boolean(trimmed || hasPasscode),
+      });
+      const filename = `${buildExportFilename('vibex-encrypted-vault', 'backup', 'json').replace(
+        /\.json$/,
+        ''
+      )}.vibex-vault.json`;
+      triggerBlobDownload(
+        new Blob([serializedJson], { type: 'application/json;charset=utf-8' }),
+        filename
+      );
+      return {
+        sessionsCount: backup.counts.sessions,
+        docsCount: backup.counts.knowledgeDocs,
+      };
+    },
+    [activePasscode, hasPasscode, sessions, userRagDocs]
+  );
+
+  const handleImportEncryptedVault = useCallback(
+    async (rawJsonText: string, customPassphrase?: string) => {
+      const trimmed = customPassphrase?.trim() ?? '';
+      const keyToTry = trimmed || resolveActiveCryptoKey(activePasscode);
+      const restored = await parseAndDecryptVaultBackup(rawJsonText, keyToTry);
+      const activeStorageKey = resolveActiveCryptoKey(activePasscode);
+
+      if (restored.sessions.length > 0) {
+        for (const sess of restored.sessions) {
+          await saveEncryptedSession(sess, activeStorageKey);
+          if (firebaseUser && profileReadyUidRef.current === firebaseUser.uid && sess.messages.length > 0) {
+            upsertCloudSession(firebaseUser.uid, sess).catch(() => {});
+          }
+        }
+        setSessions((prev) => {
+          const merged = mergeByUpdatedAt(
+            prev,
+            restored.sessions,
+            (s) => s.messages.length > 0 || prev.length === 1
+          );
+          return merged.length > 0 ? merged : prev;
+        });
+        setRawDbRecords(await listEncryptedRecordsRaw());
+        setActiveSessionId(restored.sessions[0].id);
+      }
+
+      if (restored.knowledgeDocs.length > 0) {
+        for (const doc of restored.knowledgeDocs) {
+          await saveEncryptedRagDocument(doc, activeStorageKey);
+          if (firebaseUser && profileReadyUidRef.current === firebaseUser.uid) {
+            upsertCloudRagDoc(firebaseUser.uid, doc).catch(() => {});
+          }
+        }
+        setUserRagDocs((prev) => mergeByUpdatedAt(prev, restored.knowledgeDocs));
+      }
+
+      return {
+        sessionsRestored: restored.sessions.length,
+        docsRestored: restored.knowledgeDocs.length,
+      };
+    },
+    [activePasscode, firebaseUser]
+  );
+
   const handleStopStreaming = () => {
     abortControllerRef.current?.abort();
     browserLlmClient.stopGeneration();
@@ -738,8 +864,9 @@ export default function App() {
     const now = Date.now();
     const existingMessages = baseHistoryOverride ?? activeSession.messages;
 
+    const msgNonce = Math.random().toString(36).slice(2, 6);
     const userMsg: ChatMessage = {
-      id: `u-${now}`,
+      id: `u-${now}-${msgNonce}`,
       role: 'user',
       content: prompt,
       timestamp: now,
@@ -749,7 +876,7 @@ export default function App() {
     const offlineInfo = getOfflineModelInfo(
       selectedModel.startsWith('offline-') ? selectedModel : localLlmState.modelId
     );
-    const assistantId = `a-${now + 1}`;
+    const assistantId = `a-${now}-${msgNonce}`;
     const placeholderMsg: ChatMessage = {
       id: assistantId,
       role: 'assistant',
@@ -825,7 +952,7 @@ export default function App() {
       const hasExactVerifiedSolution =
         Boolean(localResult.isDeterministicExact) || localResult.verifiedArtifacts.length > 0;
 
-      // Auto-load the user's selected offline neural model when they ask a general question before clicking Load
+      // Auto-load a safe offline neural model when they ask a general question before clicking Load
       let effectiveLlmState = browserLlmClient.getState();
       if (
         !hasExactVerifiedSolution &&
@@ -833,7 +960,13 @@ export default function App() {
         selectedModel.startsWith('offline-') &&
         isOnline
       ) {
-        const targetInfo = getOfflineModelInfo(selectedModel);
+        await browserLlmClient.ensureDeviceProfile();
+        const selectedVerdict = browserLlmClient.getModelCompatibility(selectedModel);
+        const safeChoiceToAutoLoad: OfflineModelChoice =
+          selectedVerdict.level === 'unsafe'
+            ? browserLlmClient.getSafeDefaultChoice()
+            : (selectedModel as OfflineModelChoice);
+        const targetInfo = getOfflineModelInfo(safeChoiceToAutoLoad);
         if (
           effectiveLlmState.status !== 'ready' ||
           effectiveLlmState.modelId !== targetInfo.hfModelId
@@ -850,7 +983,7 @@ export default function App() {
             }
           });
           try {
-            effectiveLlmState = await browserLlmClient.loadModelAndWait(selectedModel);
+            effectiveLlmState = await browserLlmClient.loadModelAndWait(safeChoiceToAutoLoad);
           } catch {
             // Fall through gracefully to local engine if download fails or is blocked
           } finally {
@@ -863,6 +996,7 @@ export default function App() {
         setIsStreaming(true);
         const backendTag = effectiveLlmState.backend === 'webgpu' ? 'WebGPU' : 'Wasm';
         const loadedInfo = getOfflineModelInfo(effectiveLlmState.modelId);
+        const genBudget = browserLlmClient.getGenerationBudget(effectiveLlmState.modelId);
         setStreamingStatus(
           isAutoFallback
             ? `Connection dropped — reasoning locally with ${loadedInfo.shortLabel}...`
@@ -873,7 +1007,9 @@ export default function App() {
           modelLabel: `${fallbackPrefix}${loadedInfo.shortLabel} (${backendTag})`,
         });
 
-        const ragHits = searchKnowledgeBase(prompt, allRagDocuments, 2);
+        const ragHits = searchKnowledgeBase(prompt, allRagDocuments, 2).filter(
+          (h) => h.score >= 2.5 || !allRagDocuments.find((d) => d.id === h.documentId)?.builtIn
+        );
         const ragSources: CitationSource[] = ragHits.map((h) => ({
           title: `${h.documentTitle} · Chunk #${h.chunkIndex + 1}`,
           snippet: h.snippet,
@@ -882,41 +1018,63 @@ export default function App() {
         const ragContext =
           ragHits.length > 0
             ? `\n\nReference snippets:\n${ragHits
-                .map((h, i) => `[${i + 1}] ${h.documentTitle}: ${h.snippet.slice(0, 320)}`)
+                .map((h, i) => `[${i + 1}] ${h.documentTitle}: ${h.snippet.slice(0, 260)}`)
                 .join('\n')}`
             : '';
 
-        const systemPrompt = `You are Vibex (created by Mahaddev), a helpful, natural, and accurate AI assistant. Adapt naturally to every request: be warm, clear, and practical for everyday life, casual conversation, writing, and general questions; be rigorous, step-by-step, and precise for math, logic, coding, and quantum computing. Avoid robotic filler.${ragContext}`;
+        const systemPrompt = `You are Vibex (created by Mahaddev), a helpful, natural, and accurate AI assistant. Adapt naturally to every request: be warm, clear, and practical for everyday life, casual conversation, writing, and general questions; be rigorous, step-by-step, and precise for math, logic, coding, and quantum computing. Never fabricate numbers or skip edge cases. Avoid robotic filler.${ragContext}`;
 
         const recentTurns: LocalLlmMessage[] = priorMessages
           .filter((m) => !m.isError && m.content.trim().length > 0)
-          .slice(-8)
+          .slice(-genBudget.maxTurns)
           .map((m) => ({
             role: m.role === 'assistant' ? 'assistant' : 'user',
-            content: m.content.slice(0, 900),
+            content: m.content.slice(0, genBudget.maxCharsPerTurn),
           }));
 
         let localAccumulated = '';
+        let flushTimer: number | null = null;
+        const flushLiveChunk = () => {
+          flushTimer = null;
+          const parsed = splitThinkingStream(localAccumulated);
+          if (parsed.isThinking) {
+            setStreamingStatus(`Reasoning locally on ${backendTag}...`);
+          } else {
+            setStreamingStatus(`Generating locally on ${backendTag}...`);
+          }
+          updateAssistantLive({
+            content: parsed.answerText,
+            thinkingTrace: parsed.thinkingTrace || undefined,
+          });
+        };
+
         try {
           const neuralRes = await browserLlmClient.generateStream(
             [{ role: 'system', content: systemPrompt }, ...recentTurns],
             (chunk) => {
               localAccumulated += chunk;
-              const parsed = splitThinkingStream(localAccumulated);
-              if (parsed.isThinking) {
-                setStreamingStatus(`Reasoning locally on ${backendTag}...`);
-              } else {
-                setStreamingStatus(`Generating locally on ${backendTag}...`);
+              if (flushTimer === null) {
+                flushTimer = window.setTimeout(flushLiveChunk, 45);
               }
-              updateAssistantLive({
-                content: parsed.answerText,
-                thinkingTrace: parsed.thinkingTrace || undefined,
-              });
             },
-            loadedInfo.maxNewTokens
+            genBudget.maxNewTokens
           );
+          if (flushTimer !== null) {
+            window.clearTimeout(flushTimer);
+            flushTimer = null;
+          }
           const finalParsed = splitThinkingStream(localAccumulated || neuralRes.text);
-          const finalBody = finalParsed.answerText || localResult.markdown;
+          const hasUsefulLocalFallback =
+            Boolean(localResult.isDeterministicExact) ||
+            localResult.verifiedArtifacts.length > 0 ||
+            localResult.sources.length > 0;
+          const finalBody =
+            finalParsed.answerText ||
+            (hasUsefulLocalFallback
+              ? localResult.markdown
+              : finalParsed.thinkingTrace
+                ? 'Local reasoning finished without a final summary. Expand **Thought Trace** above or tap **Retry**.'
+                : 'The local model returned an empty reply. Tap **Retry** or try rephrasing.');
           await commitAssistantMessage({
             ...placeholderMsg,
             engineUsed: 'local-offline',
@@ -927,6 +1085,10 @@ export default function App() {
             durationMs: neuralRes.durationMs,
           });
         } catch (err) {
+          if (flushTimer !== null) {
+            window.clearTimeout(flushTimer);
+            flushTimer = null;
+          }
           const partialParsed = splitThinkingStream(localAccumulated);
           await commitAssistantMessage({
             ...placeholderMsg,
@@ -1050,17 +1212,31 @@ export default function App() {
           sources: liveSources.length > 0 ? liveSources : undefined,
           durationMs: Math.round(performance.now() - startTime),
         });
-      } else if (!liveContent && shouldAutoFallbackToOffline(err, isOnline)) {
-        // Network dropped or cloud server unreachable: complete seamlessly with local offline AI
-        await runOfflineReply(true);
       } else {
-        await commitAssistantMessage({
-          ...placeholderMsg,
-          modelLabel: liveModelLabel,
-          content: parseFriendlyApiError(err).message,
-          isError: true,
-          durationMs: Math.round(performance.now() - startTime),
-        });
+        const hasLoadedLocal = browserLlmClient.getState().status === 'ready';
+        let hasDeterministicLocal = false;
+        if (!liveContent && !hasLoadedLocal) {
+          try {
+            const probe = solveQuantumQueryLocally(prompt, allRagDocuments, persona, chatStyle);
+            hasDeterministicLocal =
+              Boolean(probe.isDeterministicExact) || probe.verifiedArtifacts.length > 0;
+          } catch {
+            hasDeterministicLocal = false;
+          }
+        }
+
+        if (!liveContent && canAutoFallbackToLocal(err, isOnline, hasLoadedLocal, hasDeterministicLocal)) {
+          // Network is offline, local ONNX model is loaded, or deterministic solver answered cleanly
+          await runOfflineReply(true);
+        } else {
+          await commitAssistantMessage({
+            ...placeholderMsg,
+            modelLabel: liveModelLabel,
+            content: parseFriendlyApiError(err).message,
+            isError: true,
+            durationMs: Math.round(performance.now() - startTime),
+          });
+        }
       }
     } finally {
       setIsStreaming(false);
@@ -1279,6 +1455,14 @@ export default function App() {
               isStreaming={isStreaming}
               streamingStatus={streamingStatus}
               localLlmState={localLlmState}
+              deviceProfile={deviceProfile}
+              cachedOfflineModels={cachedOfflineModels}
+              onRefreshCachedModels={() => browserLlmClient.scanCachedModels()}
+              crashRecoveryNotice={crashRecoveryNotice}
+              onDismissCrashRecovery={() => {
+                browserLlmClient.dismissCrashRecoveryNotice();
+                setCrashRecoveryNotice(null);
+              }}
               colorMode={themeState.mode}
               sidebarCollapsed={sidebarCollapsed}
               onExpandSidebar={() => setSidebarCollapsed(false)}
@@ -1302,13 +1486,17 @@ export default function App() {
               onRetryMessage={handleRetryMessage}
               onAnswerUserMessage={handleAnswerUserMessage}
               onStopStreaming={handleStopStreaming}
-              onLoadLocalLlm={(choiceId?: OfflineModelChoice) => browserLlmClient.loadModel(choiceId)}
+              onLoadLocalLlm={(choiceId?: OfflineModelChoice, forceUnsafe?: boolean) =>
+                browserLlmClient.loadModel(choiceId, { forceUnsafe })
+              }
               onUnloadLocalLlm={() => browserLlmClient.unloadModel()}
+              onClearLocalLlmCache={() => browserLlmClient.clearModelCache()}
               onDisableAirGap={() => setSettings((s) => ({ ...s, airGappedEnforced: false }))}
               onOpenCircuitInLab={(numQubits: number, gates: QuantumGateOp[]) => {
                 setExternalCircuit({ numQubits, gates, key: Date.now() });
                 setActiveView('quantum-lab');
               }}
+              onExportEncryptedVault={handleExportEncryptedVault}
             />
           )}
 
@@ -1340,6 +1528,8 @@ export default function App() {
               }}
               onAddRagDocument={handleAddRagDocument}
               onDeleteRagDocument={handleDeleteRagDocument}
+              onExportEncryptedVault={handleExportEncryptedVault}
+              onImportEncryptedVault={handleImportEncryptedVault}
               onPinSha256ToApk={(hash) => {
                 setAndroidConfig((prev) => ({ ...prev, expectedSha256: hash }));
                 setActiveView('apk-builder');
@@ -1409,7 +1599,12 @@ export default function App() {
           setMobileMenuOpen(false);
         }}
         localLlmState={localLlmState}
-        onLoadLocalLlm={(choiceId?: OfflineModelChoice) => browserLlmClient.loadModel(choiceId)}
+        deviceProfile={deviceProfile}
+        onLoadLocalLlm={(choiceId?: OfflineModelChoice, forceUnsafe?: boolean) =>
+          browserLlmClient.loadModel(choiceId, { forceUnsafe })
+        }
+        onUnloadLocalLlm={() => browserLlmClient.unloadModel()}
+        onClearLocalLlmCache={() => browserLlmClient.clearModelCache()}
         onSelectOfflineModel={(choiceId: OfflineModelChoice) => {
           handleSelectModel(choiceId);
           setActiveView('chat');

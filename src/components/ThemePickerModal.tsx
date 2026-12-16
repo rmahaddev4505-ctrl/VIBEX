@@ -369,7 +369,7 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
                   onClick={() => onUpdateCustom({ ...DEFAULT_CUSTOM_THEME })}
                   className="text-[11px] font-medium text-[var(--vb-accent-text)] underline underline-offset-4 hover:opacity-80"
                 >
-                  Restore default emerald custom colors
+                  Restore default custom colors
                 </button>
               )}
           </div>

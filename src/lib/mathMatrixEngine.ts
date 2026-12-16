@@ -243,6 +243,9 @@ export function evaluateMathExpression(expr: string, xValue = 0): number {
 }
 
 export function computeNumericalDerivative(expr: string, x0: number): number {
+  if (!Number.isFinite(x0)) {
+    throw new Error('Evaluation point x0 must be finite.');
+  }
   const h = 1e-4;
   const f = (x: number) => evaluateMathExpression(expr, x);
   // 5-point stencil O(h^4)
@@ -251,7 +254,12 @@ export function computeNumericalDerivative(expr: string, x0: number): number {
 }
 
 export function computeDefiniteIntegral(expr: string, a: number, b: number, steps = 200): number {
-  const n = steps % 2 === 0 ? steps : steps + 1;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) {
+    throw new Error('Integral bounds must be finite numbers.');
+  }
+  if (a === b) return 0;
+  const safeSteps = Math.max(2, Math.floor(Number.isFinite(steps) ? steps : 200));
+  const n = safeSteps % 2 === 0 ? safeSteps : safeSteps + 1;
   const h = (b - a) / n;
   const f = (x: number) => evaluateMathExpression(expr, x);
   let sum = f(a) + f(b);
@@ -402,9 +410,9 @@ function computeEigenvaluesFormatted(matrix: number[][]): string[] {
     return [`${formatNum(re)} + ${formatNum(im)}i`, `${formatNum(re)} - ${formatNum(im)}i`];
   }
 
-  // Symmetric 3x3 or general real QR iteration
+  // Symmetric 3x3+ or general real QR iteration
   let A = matrix.map((r) => r.slice());
-  for (let iter = 0; iter < 60; iter++) {
+  for (let iter = 0; iter < 120; iter++) {
     // Gram-Schmidt QR decomposition
     const Q: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
     const R: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
@@ -424,6 +432,16 @@ function computeEigenvaluesFormatted(matrix: number[][]): string[] {
     const next = multiplyMatrices(R, Q);
     if (!next) break;
     A = next;
+  }
+
+  let maxSubDiag = 0;
+  for (let i = 1; i < n; i++) {
+    for (let j = 0; j < i; j++) {
+      maxSubDiag = Math.max(maxSubDiag, Math.abs(A[i][j]));
+    }
+  }
+  if (maxSubDiag > 1e-2) {
+    return [`≈ ${formatNum(A[0][0])} (complex/quasi-triangular block)`];
   }
 
   return Array.from({ length: n }, (_, i) => formatNum(A[i][i]));
@@ -649,37 +667,41 @@ export function predictNumberSeries(terms: number[]): NumberSeriesPrediction | n
 }
 
 export function computeFactorial(n: number): number {
-  const k = Math.floor(n);
-  if (k < 0 || k > 170) throw new Error('Factorial supported for 0 <= n <= 170.');
+  if (!Number.isInteger(n) || n < 0 || n > 170) {
+    throw new Error('Factorial requires an integer n with 0 <= n <= 170.');
+  }
   let acc = 1;
-  for (let i = 2; i <= k; i++) acc *= i;
+  for (let i = 2; i <= n; i++) acc *= i;
   return acc;
 }
 
 export function computePermutation(n: number, r: number): number {
-  const nn = Math.floor(n);
-  const rr = Math.floor(r);
-  if (rr < 0 || rr > nn) throw new Error('Invalid permutation bounds: require 0 <= r <= n.');
+  if (!Number.isInteger(n) || !Number.isInteger(r) || r < 0 || r > n) {
+    throw new Error('Invalid permutation bounds: require integers 0 <= r <= n.');
+  }
   let acc = 1;
-  for (let i = 0; i < rr; i++) acc *= nn - i;
+  for (let i = 0; i < r; i++) acc *= n - i;
   return acc;
 }
 
 export function computeCombination(n: number, r: number): number {
-  const nn = Math.floor(n);
-  const rr = Math.floor(r);
-  if (rr < 0 || rr > nn) throw new Error('Invalid combination bounds: require 0 <= r <= n.');
-  const k = Math.min(rr, nn - rr);
+  if (!Number.isInteger(n) || !Number.isInteger(r) || r < 0 || r > n) {
+    throw new Error('Invalid combination bounds: require integers 0 <= r <= n.');
+  }
+  const k = Math.min(r, n - r);
   let acc = 1;
   for (let i = 1; i <= k; i++) {
-    acc = (acc * (nn - k + i)) / i;
+    acc = (acc * (n - k + i)) / i;
   }
   return Math.round(acc);
 }
 
 export function computeGcdLcm(a: number, b: number): { gcd: number; lcm: number } {
-  let x = Math.abs(Math.floor(a));
-  let y = Math.abs(Math.floor(b));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) {
+    throw new Error('GCD/LCM inputs must be finite numbers.');
+  }
+  let x = Math.abs(Math.trunc(a));
+  let y = Math.abs(Math.trunc(b));
   const origX = x;
   const origY = y;
   while (y !== 0) {
@@ -693,7 +715,10 @@ export function computeGcdLcm(a: number, b: number): { gcd: number; lcm: number 
 }
 
 export function factorizeInteger(n: number): number[] {
-  let rem = Math.abs(Math.floor(n));
+  if (!Number.isFinite(n)) {
+    throw new Error('Factorization input must be a finite integer.');
+  }
+  let rem = Math.abs(Math.trunc(n));
   if (rem < 2) return [rem];
   const factors: number[] = [];
   let d = 2;
@@ -980,6 +1005,9 @@ export function computeBayesTheorem(
   falsePositiveBGivenNotA: number
 ): BayesResult {
   if (
+    !Number.isFinite(priorA) ||
+    !Number.isFinite(likelihoodBGivenA) ||
+    !Number.isFinite(falsePositiveBGivenNotA) ||
     priorA < 0 ||
     priorA > 1 ||
     likelihoodBGivenA < 0 ||
@@ -987,7 +1015,7 @@ export function computeBayesTheorem(
     falsePositiveBGivenNotA < 0 ||
     falsePositiveBGivenNotA > 1
   ) {
-    throw new Error('All Bayes probabilities must lie in [0, 1].');
+    throw new Error('All Bayes probabilities must be finite numbers in [0, 1].');
   }
   const evidenceB = likelihoodBGivenA * priorA + falsePositiveBGivenNotA * (1 - priorA);
   if (evidenceB <= 0) {
@@ -1005,12 +1033,14 @@ export function computeBayesTheorem(
 }
 
 export function computeModularPow(base: number, exponent: number, modulus: number): string {
-  const m = BigInt(Math.floor(modulus));
+  if (!Number.isInteger(base) || !Number.isInteger(exponent) || !Number.isInteger(modulus)) {
+    throw new Error('Base, exponent, and modulus must be finite integers.');
+  }
+  const m = BigInt(modulus);
   if (m <= 0n) throw new Error('Modulus must be a positive integer.');
-  const eRaw = Math.floor(exponent);
-  if (eRaw < 0) throw new Error('Exponent must be a non-negative integer.');
-  let b = ((BigInt(Math.floor(base)) % m) + m) % m;
-  let e = BigInt(eRaw);
+  if (exponent < 0) throw new Error('Exponent must be a non-negative integer.');
+  let b = ((BigInt(base) % m) + m) % m;
+  let e = BigInt(exponent);
   let res = 1n % m;
   while (e > 0n) {
     if ((e & 1n) === 1n) {

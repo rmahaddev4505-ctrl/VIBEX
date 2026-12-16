@@ -112,4 +112,25 @@ test('Offline solver handles CHSH inequality, Quantum Teleportation, QFT, and pr
 
   const logic = solveQuantumQueryLocally('Is (P -> Q) <-> (~Q -> ~P) a tautology?');
   assert.match(logic.markdown, /TAUTOLOGY/);
+  assert.equal(logic.isDeterministicExact, true);
+
+  const symEq = solveQuantumQueryLocally('Compute x^2 + 3x');
+  assert.equal(symEq.isDeterministicExact, undefined);
+  assert.doesNotMatch(symEq.markdown, /x\^2 \+ 3x = \\mathbf\{0\}/);
+});
+
+test('Tightened quantum triggers ignore everyday words like factors, orbital period, amplitude, and doorbell', () => {
+  for (const everydayPrompt of [
+    'What factors cause economic inflation?',
+    'What is the orbital period of Mars?',
+    'How does wave amplitude affect sound loudness?',
+    'Why is a doorbell ringing louder inside a hallway?',
+  ]) {
+    const res = solveQuantumQueryLocally(everydayPrompt);
+    assert.equal(
+      res.verifiedArtifacts.length,
+      0,
+      `Did not expect quantum artifact for "${everydayPrompt}"`
+    );
+  }
 });

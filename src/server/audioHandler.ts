@@ -9,16 +9,19 @@ export type CompatibleResponse = ServerResponse & {
 };
 
 const ALLOWED_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+const MAX_AUDIO_BODY_BYTES = 10 * 1024 * 1024; // 10 MB safety ceiling
 
-let cachedTtsAi: GoogleGenAI | null = null;
+let cachedAudioAi: GoogleGenAI | null = null;
+let cachedAudioKey: string | null = null;
 let cachedStdAi: GoogleGenAI | null = null;
+let cachedStdKey: string | null = null;
 
-function getTtsClient(): GoogleGenAI | null {
+function getAudioClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  if (!cachedTtsAi) {
-    // Gemini 3.8 TTS requires apiVersion: "v1beta"
-    cachedTtsAi = new GoogleGenAI({
+  if (!cachedAudioAi || cachedAudioKey !== apiKey) {
+    // Gemini 3.8 TTS & Gemini 3.5 Transcribe require apiVersion: "v1beta"
+    cachedAudioAi = new GoogleGenAI({
       apiKey,
       apiVersion: 'v1beta',
       httpOptions: {
@@ -27,14 +30,15 @@ function getTtsClient(): GoogleGenAI | null {
         },
       },
     });
+    cachedAudioKey = apiKey;
   }
-  return cachedTtsAi;
+  return cachedAudioAi;
 }
 
 function getStandardClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  if (!cachedStdAi) {
+  if (!cachedStdAi || cachedStdKey !== apiKey) {
     cachedStdAi = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -43,6 +47,7 @@ function getStandardClient(): GoogleGenAI | null {
         },
       },
     });
+    cachedStdKey = apiKey;
   }
   return cachedStdAi;
 }
@@ -53,24 +58,32 @@ function sendJson(res: CompatibleResponse, statusCode: number, payload: unknown)
   res.end(JSON.stringify(payload));
 }
 
-async function readJsonBody<T>(req: CompatibleRequest): Promise<T> {
-  if (req.body && typeof req.body === 'object') return req.body as T;
+async function readJsonBody<T>(req: CompatibleRequest): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
+  if (req.body && typeof req.body === 'object') {
+    return { ok: true, data: req.body as T };
+  }
   if (typeof req.body === 'string') {
     try {
-      return JSON.parse(req.body) as T;
+      return { ok: true, data: (req.body.trim() ? JSON.parse(req.body) : {}) as T };
     } catch {
-      return {} as T;
+      return { ok: false, status: 400, error: 'Malformed JSON request body.' };
     }
   }
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > MAX_AUDIO_BODY_BYTES) {
+      return { ok: false, status: 413, error: 'Audio payload exceeds 10 MB limit.' };
+    }
+    chunks.push(buf);
   }
-  if (chunks.length === 0) return {} as T;
+  if (chunks.length === 0) return { ok: true, data: {} as T };
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as T;
+    return { ok: true, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) as T };
   } catch {
-    return {} as T;
+    return { ok: false, status: 400, error: 'Malformed JSON request body.' };
   }
 }
 
@@ -88,7 +101,7 @@ function cleanTextForSpeech(raw: string): string {
 }
 
 /**
- * POST /api/tts — Free-tier Neural Text-to-Speech via `gemini-3.8-flash-lite-tts`
+ * POST /api/tts — Free-tier Neural Text-to-Speech via `gemini-3.8-flash-lite-tts` (v1beta Interactions API)
  * Returns base64 WAV audio (24kHz mono 16-bit) for instant browser playback.
  */
 export async function handleTtsRequest(
@@ -100,48 +113,58 @@ export async function handleTtsRequest(
     return;
   }
 
-  const ttsAi = getTtsClient();
-  if (!ttsAi) {
+  const audioAi = getAudioClient();
+  if (!audioAi) {
     sendJson(res, 503, { error: 'Gemini API key is not configured on the server.' });
     return;
   }
 
-  const body = await readJsonBody<{ text?: string; voice?: string }>(req);
-  const spokenText = cleanTextForSpeech(String(body.text ?? ''));
+  const parsedBody = await readJsonBody<{ text?: string; voice?: string }>(req);
+  if (parsedBody.ok === false) {
+    sendJson(res, parsedBody.status, { error: parsedBody.error });
+    return;
+  }
+
+  const spokenText = cleanTextForSpeech(String(parsedBody.data.text ?? ''));
   if (!spokenText) {
     sendJson(res, 400, { error: 'Text is required for speech generation.' });
     return;
   }
 
-  const voiceName = body.voice && ALLOWED_VOICES.has(body.voice) ? body.voice : 'Kore';
+  const voiceName = (
+    parsedBody.data.voice && ALLOWED_VOICES.has(parsedBody.data.voice)
+      ? parsedBody.data.voice
+      : 'Kore'
+  ) as 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
   try {
-    const response = await ttsAi.models.generateContent({
+    const interaction = await audioAi.interactions.create({
       model: 'gemini-3.8-flash-lite-tts',
-      contents: [
+      input: [
         {
-          role: 'user',
-          parts: [
+          type: 'text',
+          text: spokenText,
+          annotations: [
             {
-              text: spokenText,
-              speechMetadata: {
-                style: 'Clear, calm, articulate assistant voice',
-              },
+              type: 'speech_metadata',
+              style: 'Clear, calm, articulate assistant voice',
             },
           ],
         },
       ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName },
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: 'en-US',
+            voice: voiceName,
           },
-        },
+        ],
       },
+      store: false,
     });
 
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const base64Audio = interaction.output_audio?.data;
     if (!base64Audio) {
       sendJson(res, 502, { error: 'No audio returned by Gemini 3.8 Flash TTS.' });
       return;
@@ -149,7 +172,7 @@ export async function handleTtsRequest(
 
     sendJson(res, 200, {
       model: 'gemini-3.8-flash-lite-tts',
-      mimeType: 'audio/wav',
+      mimeType: interaction.output_audio?.mime_type || 'audio/wav',
       audioBase64: base64Audio,
     });
   } catch (err) {
@@ -159,7 +182,8 @@ export async function handleTtsRequest(
 }
 
 /**
- * POST /api/transcribe — Free-tier Studio Audio Transcription via `gemini-3.5-transcribe`
+ * POST /api/transcribe — Free-tier Studio Audio Transcription via `gemini-3.5-transcribe` (v1beta Interactions API)
+ * with graceful fallback to `gemini-3.5-flash-lite`.
  */
 export async function handleTranscribeRequest(
   req: CompatibleRequest,
@@ -170,15 +194,21 @@ export async function handleTranscribeRequest(
     return;
   }
 
-  const ai = getStandardClient();
-  if (!ai) {
+  const audioAi = getAudioClient();
+  const stdAi = getStandardClient();
+  if (!audioAi || !stdAi) {
     sendJson(res, 503, { error: 'Gemini API key is not configured on the server.' });
     return;
   }
 
-  const body = await readJsonBody<{ audioBase64?: string; mimeType?: string }>(req);
-  const audioBase64 = String(body.audioBase64 ?? '').trim();
-  const mimeType = String(body.mimeType ?? 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  const parsedBody = await readJsonBody<{ audioBase64?: string; mimeType?: string }>(req);
+  if (parsedBody.ok === false) {
+    sendJson(res, parsedBody.status, { error: parsedBody.error });
+    return;
+  }
+
+  const audioBase64 = String(parsedBody.data.audioBase64 ?? '').trim();
+  const mimeType = String(parsedBody.data.mimeType ?? 'audio/webm').split(';')[0].trim() || 'audio/webm';
 
   if (!audioBase64) {
     sendJson(res, 400, { error: 'Audio data is required for transcription.' });
@@ -188,42 +218,68 @@ export async function handleTranscribeRequest(
   const prompt =
     'Transcribe the spoken words in this audio accurately into plain text. Return ONLY the exact spoken words with natural punctuation, no labels or commentary. If no speech is audible, return an empty string.';
 
-  const attemptModels = ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite'] as const;
+  const normalizeTranscript = (raw: string) =>
+    raw
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
   let lastError: unknown = null;
 
-  for (const model of attemptModels) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                inlineData: {
-                  mimeType,
-                  data: audioBase64,
-                },
+  // Primary: gemini-3.5-transcribe via v1beta Interactions API
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.5-transcribe',
+      input: [
+        {
+          type: 'audio',
+          data: audioBase64,
+          mime_type: mimeType,
+        },
+        {
+          type: 'text',
+          text: prompt,
+        },
+      ],
+      store: false,
+    });
+
+    sendJson(res, 200, {
+      model: 'gemini-3.5-transcribe',
+      transcript: normalizeTranscript(interaction.output_text ?? ''),
+    });
+    return;
+  } catch (err) {
+    lastError = err;
+  }
+
+  // Fallback: gemini-3.5-flash-lite multimodal transcription
+  try {
+    const response = await stdAi.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              inlineData: {
+                mimeType,
+                data: audioBase64,
               },
-              { text: prompt },
-            ],
-          },
-        ],
-      });
+            },
+            { text: prompt },
+          ],
+        },
+      ],
+    });
 
-      const transcript = (response.text ?? '')
-        .replace(/^["'`]+|["'`]+$/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      sendJson(res, 200, {
-        model,
-        transcript,
-      });
-      return;
-    } catch (err) {
-      lastError = err;
-    }
+    sendJson(res, 200, {
+      model: 'gemini-3.5-flash-lite',
+      transcript: normalizeTranscript(response.text ?? ''),
+    });
+    return;
+  } catch (err) {
+    lastError = err;
   }
 
   const friendly = parseFriendlyApiError(lastError);

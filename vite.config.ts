@@ -154,18 +154,8 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /^https:\/\/huggingface\.co\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'vibex-local-llm-weights',
-                expiration: {
-                  maxEntries: 32,
-                  maxAgeSeconds: 60 * 60 * 24 * 90,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
+              urlPattern: /^https:\/\/(?:huggingface\.co|[\w-]+\.hf\.co)\/.*/i,
+              handler: 'NetworkOnly',
             },
           ],
         },

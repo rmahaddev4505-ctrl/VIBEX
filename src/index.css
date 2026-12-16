@@ -162,22 +162,67 @@ html.dark {
 @keyframes vbFadeUp {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vbMessageIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vbStreamEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vbStreamBlockIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes vbPopIn {
   from {
     opacity: 0;
-    transform: scale(0.97) translateY(4px);
+    transform: scale(0.97) translate3d(0, 4px, 0);
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vbPulseSoft {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -185,8 +230,26 @@ html.dark {
   animation: vbFadeUp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.vb-message-in {
+  animation: vbMessageIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.vb-stream-enter {
+  animation: vbStreamEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 .vb-pop-in {
   animation: vbPopIn 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vb-stream-dot {
+  animation: vbPulseSoft 1.2s ease-in-out infinite;
+}
+
+.vibex-markdown-streaming > *,
+.vibex-markdown-streaming li {
+  animation: vbStreamBlockIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .vibex-card-radius {

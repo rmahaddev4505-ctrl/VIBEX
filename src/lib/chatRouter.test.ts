@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseFriendlyApiError, selectOnlineRoute } from './chatRouter';
+import { parseSseFramePayloads, splitSseBuffer } from './chatStreamClient';
 
 test('selectOnlineRoute routes simple greetings and everyday chat to gemini-3.5-flash-lite', () => {
   for (const prompt of ['hi', 'Hey there!', 'How are you doing today?', 'Tell me a quick joke']) {
@@ -90,17 +91,6 @@ test('selectOnlineRoute respects explicit image, XHIGH tier, and Web Search togg
   assert.equal(xhighDecision.model, 'gemini-4-hydrogen');
   assert.equal(xhighDecision.thinkingTier, 'XHIGH');
 
-  const searchDecision = selectOnlineRoute({
-    latestPrompt: 'latest news today',
-    hasImage: false,
-    requestedReasoning: 'LOW',
-    enableSearch: true,
-    chatStyle: 'casual',
-  });
-  assert.equal(searchDecision.model, 'gemini-4-hydrogen');
-  assert.equal(searchDecision.useSearch, true);
-  assert.equal(searchDecision.useTools, false);
-
   const explicitMax = selectOnlineRoute({
     latestPrompt: 'hello',
     hasImage: false,
@@ -125,7 +115,41 @@ test('selectOnlineRoute respects explicit image, XHIGH tier, and Web Search togg
   assert.equal(explicitLite.displayLabel, 'Gemini 3.5 Flash Lite');
 });
 
-test('parseFriendlyApiError detects 429 quota errors (string or object) and never leaks raw JSON', () => {
+test('selectOnlineRoute avoids unnecessary tool-schema overhead on general coding and theory prompts while keeping Hydrogen precision', () => {
+  const theoryDecision = selectOnlineRoute({
+    latestPrompt: 'Explain dynamic programming time and space complexity trade-offs cleanly.',
+    hasImage: false,
+    requestedReasoning: 'MEDIUM',
+    enableSearch: false,
+    chatStyle: 'casual',
+  });
+  assert.equal(theoryDecision.model, 'gemini-4-hydrogen');
+  assert.equal(theoryDecision.thinkingTier, 'MEDIUM');
+  assert.equal(theoryDecision.useTools, false);
+
+  const absDecision = selectOnlineRoute({
+    latestPrompt: 'Solve |x - 3| + |x + 2| = 7',
+    hasImage: false,
+    requestedReasoning: 'MEDIUM',
+    enableSearch: false,
+    chatStyle: 'casual',
+  });
+  assert.equal(absDecision.model, 'gemini-4-hydrogen');
+  assert.equal(absDecision.useTools, false);
+
+  const searchDecision = selectOnlineRoute({
+    latestPrompt: 'latest news today',
+    hasImage: false,
+    requestedReasoning: 'LOW',
+    enableSearch: true,
+    chatStyle: 'casual',
+  });
+  assert.equal(searchDecision.model, 'gemini-4-hydrogen');
+  assert.equal(searchDecision.useSearch, true);
+  assert.equal(searchDecision.useTools, false);
+});
+
+test('parseFriendlyApiError detects 429 quota errors, 503/504 timeouts/aborts, and never leaks raw JSON', () => {
   const quotaErr = parseFriendlyApiError(
     new Error('{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED"}}')
   );
@@ -153,9 +177,36 @@ test('parseFriendlyApiError detects 429 quota errors (string or object) and neve
   assert.equal(transientErr.statusCode, 503);
   assert.match(transientErr.message, /high demand/i);
 
+  const abortErr = parseFriendlyApiError(new Error('This operation was aborted'));
+  assert.equal(abortErr.isTransientError, true);
+  assert.equal(abortErr.statusCode, 504);
+  assert.doesNotMatch(abortErr.message, /This operation was aborted/i);
+
   const nestedJsonErr = parseFriendlyApiError(
     JSON.stringify({ error: JSON.stringify({ error: { message: 'Temporary upstream timeout' } }) })
   );
   assert.equal(nestedJsonErr.isQuotaError, false);
+  assert.equal(nestedJsonErr.isTransientError, true);
   assert.equal(nestedJsonErr.message, 'Temporary upstream timeout');
+});
+
+test('SSE buffer splitting and frame parsing handle CRLF and concatenated data lines', () => {
+  const rawChunk =
+    'data: {"type":"meta","modelLabel":"Gemini 4 Hydrogen"}\r\n\r\n' +
+    'data: {"type":"delta","text":"Exact "}\r\n' +
+    'data: {"type":"delta","text":"42"}\r\n\r\n' +
+    'data: {"type":"partial';
+
+  const { frames, remainder } = splitSseBuffer(rawChunk);
+  assert.equal(frames.length, 2);
+  assert.equal(remainder, 'data: {"type":"partial');
+
+  const first = parseSseFramePayloads(frames[0]);
+  assert.equal(first.length, 1);
+  assert.equal(first[0].type, 'meta');
+
+  const second = parseSseFramePayloads(frames[1]);
+  assert.equal(second.length, 2);
+  assert.equal(second[0].text, 'Exact ');
+  assert.equal(second[1].text, '42');
 });

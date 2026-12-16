@@ -174,3 +174,20 @@ export function resolveAutoFallbackOfflineModel<T extends string>(
   return loadedChoiceId ?? preferredOfflineChoice;
 }
 
+/**
+ * Prevents masking genuine online API/quota/timeout errors with a generic
+ * "No saved offline answer" placeholder when no local model or exact solver is ready.
+ */
+export function canAutoFallbackToLocal(
+  err: unknown,
+  isOnline: boolean,
+  hasLoadedLocalModel: boolean,
+  hasDeterministicSolution: boolean
+): boolean {
+  if (!shouldAutoFallbackToOffline(err, isOnline)) {
+    return false;
+  }
+  return !isOnline || hasLoadedLocalModel || hasDeterministicSolution;
+}
+
+

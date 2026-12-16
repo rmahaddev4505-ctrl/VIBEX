@@ -35,7 +35,11 @@ export const AndroidApkStudioView: React.FC<AndroidApkStudioViewProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
 
-  const activeFile = files.find((f) => f.path === selectedPath) ?? files[0];
+  const selectedBase = selectedPath.split('/').pop() ?? '';
+  const activeFile =
+    files.find((f) => f.path === selectedPath) ??
+    (selectedBase ? files.find((f) => f.path.endsWith(`/${selectedBase}`)) : undefined) ??
+    files[0];
 
   const handleToggleModel = (modelId: string) => {
     const exists = config.selectedModelIds.includes(modelId);

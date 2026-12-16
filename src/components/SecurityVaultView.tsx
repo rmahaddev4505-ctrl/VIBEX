@@ -39,6 +39,13 @@ interface SecurityVaultViewProps {
   onDeleteSession: (sessionId: string) => void;
   onAddRagDocument: (title: string, category: string, content: string) => Promise<void>;
   onDeleteRagDocument: (docId: string) => Promise<void>;
+  onExportEncryptedVault: (
+    customPassphrase?: string
+  ) => Promise<{ sessionsCount: number; docsCount: number }>;
+  onImportEncryptedVault: (
+    rawJson: string,
+    customPassphrase?: string
+  ) => Promise<{ sessionsRestored: number; docsRestored: number }>;
   onPinSha256ToApk: (hash: string) => void;
 }
 
@@ -55,9 +62,12 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
   onDeleteSession,
   onAddRagDocument,
   onDeleteRagDocument,
+  onExportEncryptedVault,
+  onImportEncryptedVault,
   onPinSha256ToApk,
 }) => {
   const sessionCount = sessions.length;
+  const customDocCount = ragDocuments.filter((d) => !d.builtIn).length;
   const [newPasscode, setNewPasscode] = useState('');
   const [confirmPasscode, setConfirmPasscode] = useState('');
   const [passcodeMsg, setPasscodeMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -70,6 +80,11 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
   const [ragStatus, setRagStatus] = useState<string | null>(null);
   const [isSavingRag, setIsSavingRag] = useState(false);
 
+  // Portable Encrypted JSON Backup & Restore
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
   // SHA-256 Verifier State
   const [shaInputText, setShaInputText] = useState('');
   const [expectedHash, setExpectedHash] = useState('');
@@ -77,6 +92,52 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
   const [hashedLabel, setHashedLabel] = useState<string>('');
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [historyExportNotice, setHistoryExportNotice] = useState<string | null>(null);
+
+  const handleExportEncryptedBackup = async () => {
+    setBackupBusy(true);
+    setBackupStatus(null);
+    try {
+      const res = await onExportEncryptedVault(backupPassphrase || undefined);
+      setBackupStatus({
+        type: 'ok',
+        text: `Exported AES-256-GCM encrypted backup (${res.sessionsCount} session${
+          res.sessionsCount === 1 ? '' : 's'
+        }, ${res.docsCount} custom knowledge doc${res.docsCount === 1 ? '' : 's'}).`,
+      });
+    } catch (err) {
+      setBackupStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to export encrypted vault backup.',
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportEncryptedBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBackupBusy(true);
+    setBackupStatus(null);
+    try {
+      const text = await file.text();
+      const res = await onImportEncryptedVault(text, backupPassphrase || undefined);
+      setBackupStatus({
+        type: 'ok',
+        text: `Verified SHA-256 & restored ${res.sessionsRestored} chat session${
+          res.sessionsRestored === 1 ? '' : 's'
+        } and ${res.docsRestored} knowledge doc${res.docsRestored === 1 ? '' : 's'}.`,
+      });
+    } catch (err) {
+      setBackupStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to decrypt and restore vault backup.',
+      });
+    } finally {
+      setBackupBusy(false);
+      e.target.value = '';
+    }
+  };
 
   const handleExportHistory = (format: 'pdf' | 'json' | 'md') => {
     if (format === 'pdf') {
@@ -176,10 +237,17 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
   const handleFileHash = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    const digest = await computeSha256Hex(buffer);
-    setComputedHash(digest);
-    setHashedLabel(`${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
+    try {
+      const buffer = await file.arrayBuffer();
+      const digest = await computeSha256Hex(buffer);
+      setComputedHash(digest);
+      setHashedLabel(`${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
+    } catch {
+      setComputedHash(null);
+      setHashedLabel('Failed to read selected file');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleTextHash = async () => {
@@ -643,6 +711,94 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
                   <span>Pin SHA-256 into Android APK Project</span>
                 </button>
               </div>
+            </div>
+          )}
+        </section>
+
+        {/* Portable Encrypted JSON Vault Backup & Restore */}
+        <section
+          data-testid="encrypted-vault-backup-section"
+          className="rounded-2xl border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Shield className="h-4 w-4 text-[var(--vb-accent-text)]" />
+              <h2 className="font-display text-base font-semibold text-[var(--vb-text)]">
+                Encrypted Vault Backup &amp; Restore (.json)
+              </h2>
+            </div>
+            <span className="font-mono text-xs tabular-nums text-[var(--vb-muted)]">
+              {sessions.filter((s) => s.messages.length > 0).length} chats · {customDocCount} docs
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-[var(--vb-muted)]">
+            Export all encrypted chat sessions and custom knowledge base documents into a portable
+            AES-256-GCM JSON bundle with SHA-256 tamper verification, or restore an existing{' '}
+            <code className="rounded bg-[var(--vb-code-inline-bg)] px-1 py-0.5 font-mono text-[var(--vb-code-inline-text)]">
+              .vibex-vault.json
+            </code>{' '}
+            backup.
+          </p>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
+            <div className="md:col-span-5">
+              <label htmlFor="vault-backup-passphrase" className="mb-1 block text-xs text-[var(--vb-text)]/85">
+                Backup Passphrase (Optional)
+              </label>
+              <input
+                id="vault-backup-passphrase"
+                data-testid="vault-backup-passphrase-input"
+                type="password"
+                value={backupPassphrase}
+                onChange={(e) => setBackupPassphrase(e.target.value)}
+                placeholder={hasPasscode ? 'Blank uses active vault passcode' : 'Blank uses local keystore key'}
+                className="w-full rounded-xl border border-[var(--vb-border)] bg-[var(--vb-input)] px-3 py-2 text-xs text-[var(--vb-text)] placeholder-[var(--vb-muted)] outline-none focus:border-[var(--vb-accent)]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-end gap-2.5 md:col-span-7">
+              <button
+                type="button"
+                data-testid="vault-export-encrypted-json-btn"
+                disabled={backupBusy}
+                onClick={() => {
+                  void handleExportEncryptedBackup();
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--vb-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] transition-colors hover:bg-[var(--vb-accent-hover)] disabled:opacity-50"
+              >
+                <FileDown className="h-3.5 w-3.5" />
+                <span>{backupBusy ? 'Encrypting...' : 'Export Encrypted Vault (.json)'}</span>
+              </button>
+
+              <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]">
+                <Upload className="h-3.5 w-3.5" />
+                <span>Restore Backup (.json)</span>
+                <input
+                  type="file"
+                  data-testid="vault-import-encrypted-json-input"
+                  accept=".json,application/json"
+                  disabled={backupBusy}
+                  onChange={(e) => {
+                    void handleImportEncryptedBackup(e);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {backupStatus && (
+            <div
+              role={backupStatus.type === 'err' ? 'alert' : 'status'}
+              data-testid="vault-backup-status"
+              className="mt-3 flex items-start gap-2 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-elevated)] px-3 py-2 text-xs text-[var(--vb-text)]"
+            >
+              {backupStatus.type === 'ok' ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vb-accent-text)]" />
+              ) : (
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vb-danger-text)]" />
+              )}
+              <span>{backupStatus.text}</span>
             </div>
           )}
         </section>

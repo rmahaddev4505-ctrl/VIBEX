@@ -9,6 +9,8 @@ import type {
 import type { QuantumGateOp } from '../lib/quantumEngine';
 import {
   buildExportFilename,
+  buildMathPlotArtifactPdfBlob,
+  buildMatrixArtifactPdfBlob,
   buildQuantumCircuitPdfBlob,
   triggerBlobDownload,
 } from '../lib/exportReports';
@@ -30,7 +32,7 @@ const QuantumArtifactCard: React.FC<{
   return (
     <div
       data-testid="verified-quantum-artifact"
-      className="my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
+      className="vb-fade-up my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -237,7 +239,7 @@ const MatrixArtifactCard: React.FC<{ artifact: MatrixArtifact }> = ({ artifact }
   return (
     <div
       data-testid="verified-matrix-artifact"
-      className="my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
+      className="vb-fade-up my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -245,11 +247,23 @@ const MatrixArtifactCard: React.FC<{ artifact: MatrixArtifact }> = ({ artifact }
           <span className="font-display text-xs font-semibold text-[var(--vb-text)]">
             {artifact.title}
           </span>
+          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--vb-accent2-text)]">
+            <CheckCircle2 className="h-3 w-3" />
+            <span>Verified</span>
+          </span>
         </div>
-        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--vb-accent2-text)]">
-          <CheckCircle2 className="h-3 w-3" />
-          <span>Verified</span>
-        </span>
+        <button
+          type="button"
+          data-testid="artifact-export-pdf-btn"
+          onClick={() => {
+            const blob = buildMatrixArtifactPdfBlob(artifact);
+            triggerBlobDownload(blob, buildExportFilename('vibex-matrix', artifact.title, 'pdf'));
+          }}
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-surface)] px-2 py-1 text-[11px] font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+        >
+          <FileDown className="h-3 w-3" />
+          <span>Export PDF</span>
+        </button>
       </div>
 
       <div className="mt-3 flex flex-wrap gap-4">
@@ -307,7 +321,7 @@ const MathPlotArtifactCard: React.FC<{ artifact: MathPlotArtifact }> = ({ artifa
   return (
     <div
       data-testid="verified-plot-artifact"
-      className="my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
+      className="vb-fade-up my-2.5 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-bg)] p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -315,11 +329,23 @@ const MathPlotArtifactCard: React.FC<{ artifact: MathPlotArtifact }> = ({ artifa
           <span className="font-display text-xs font-semibold text-[var(--vb-text)]">
             {artifact.title}
           </span>
+          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--vb-accent2-text)]">
+            <CheckCircle2 className="h-3 w-3" />
+            <span>Verified</span>
+          </span>
         </div>
-        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--vb-accent2-text)]">
-          <CheckCircle2 className="h-3 w-3" />
-          <span>Verified</span>
-        </span>
+        <button
+          type="button"
+          data-testid="artifact-export-pdf-btn"
+          onClick={() => {
+            const blob = buildMathPlotArtifactPdfBlob(artifact);
+            triggerBlobDownload(blob, buildExportFilename('vibex-plot', artifact.title, 'pdf'));
+          }}
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--vb-border)] bg-[var(--vb-surface)] px-2 py-1 text-[11px] font-medium text-[var(--vb-text)] transition-colors hover:bg-[var(--vb-elevated)]"
+        >
+          <FileDown className="h-3 w-3" />
+          <span>Export PDF</span>
+        </button>
       </div>
 
       <div className="mt-2.5 overflow-x-auto rounded-lg border border-[var(--vb-border-subtle)] bg-[var(--vb-surface)] p-2">
