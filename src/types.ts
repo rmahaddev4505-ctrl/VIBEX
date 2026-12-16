@@ -1,4 +1,4 @@
-import type { QuantumGateOp, QuantumSimulationResult } from './lib/quantumEngine';
+import type { QuantumGateOp, QuantumSimulationResult } from './lib/quantumEngine.js';
 
 export type WorkspaceView = 'chat' | 'quantum-lab' | 'security' | 'apk-builder';
 

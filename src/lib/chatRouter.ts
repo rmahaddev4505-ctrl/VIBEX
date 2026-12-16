@@ -1,4 +1,4 @@
-import type { ChatStyle, OnlineModelChoice, ReasoningTier } from '../types';
+import type { ChatStyle, OnlineModelChoice, ReasoningTier } from '../types.js';
 
 export type GeminiModelId = 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
 

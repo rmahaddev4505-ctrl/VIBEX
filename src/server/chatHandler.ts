@@ -11,7 +11,7 @@ import {
   simulateQuantumCircuit,
   type GateType,
   type QuantumGateOp,
-} from '../lib/quantumEngine';
+} from '../lib/quantumEngine.js';
 import {
   analyzeMatrix,
   analyzePropositionalLogic,
@@ -28,7 +28,7 @@ import {
   predictNumberSeries,
   sampleFunctionPlot,
   solveQuadraticEquation,
-} from '../lib/mathMatrixEngine';
+} from '../lib/mathMatrixEngine.js';
 import type {
   ChatStyle,
   CitationSource,
@@ -37,8 +37,8 @@ import type {
   OnlineModelChoice,
   ReasoningTier,
   VerifiedArtifact,
-} from '../types';
-import { parseFriendlyApiError, selectOnlineRoute, type GeminiModelId } from '../lib/chatRouter';
+} from '../types.js';
+import { parseFriendlyApiError, selectOnlineRoute, type GeminiModelId } from '../lib/chatRouter.js';
 
 export const FAST_MODEL_ID: GeminiModelId = 'gemini-3.5-flash-lite';
 export const DEEP_MODEL_ID: GeminiModelId = 'gemini-4-hydrogen';
@@ -523,12 +523,31 @@ const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024; // 12 MB safety cap for multimodal
 async function readJsonBody(
   req: CompatibleRequest
 ): Promise<{ ok: true; data: ChatRequestBody } | { ok: false; status: number; error: string }> {
-  if (req.body && typeof req.body === 'object') {
-    return { ok: true, data: req.body as ChatRequestBody };
+  let preParsedBody: unknown;
+  try {
+    preParsedBody = req.body;
+  } catch {
+    preParsedBody = undefined;
   }
-  if (typeof req.body === 'string') {
+
+  if (Buffer.isBuffer(preParsedBody)) {
+    const raw = preParsedBody.toString('utf8').trim();
+    if (!raw) return { ok: true, data: {} };
     try {
-      return { ok: true, data: (req.body.trim() ? JSON.parse(req.body) : {}) as ChatRequestBody };
+      return { ok: true, data: JSON.parse(raw) as ChatRequestBody };
+    } catch {
+      return { ok: false, status: 400, error: 'Malformed JSON request body.' };
+    }
+  }
+  if (preParsedBody && typeof preParsedBody === 'object') {
+    return { ok: true, data: preParsedBody as ChatRequestBody };
+  }
+  if (typeof preParsedBody === 'string') {
+    try {
+      return {
+        ok: true,
+        data: (preParsedBody.trim() ? JSON.parse(preParsedBody) : {}) as ChatRequestBody,
+      };
     } catch {
       return { ok: false, status: 400, error: 'Malformed JSON request body.' };
     }
@@ -584,9 +603,20 @@ function mapThinkingLevelForModel(model: GeminiModelId, tier?: string): Thinking
   }
 }
 
+function resolveGeminiApiKey(): string | null {
+  const candidates = [process.env.GEMINI_API_KEY, process.env.GOOGLE_API_KEY];
+  for (const candidate of candidates) {
+    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+    if (trimmed && trimmed !== 'MY_GEMINI_API_KEY') {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
 function createGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey) {
     return null;
   }
   return new GoogleGenAI({
@@ -633,9 +663,7 @@ function extractWebSources(groundingChunks: unknown): CitationSource[] {
 }
 
 export function handleHealthRequest(_req: CompatibleRequest, res: CompatibleResponse): void {
-  const configured = Boolean(
-    process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-  );
+  const configured = Boolean(resolveGeminiApiKey());
   sendJson(res, 200, {
     status: 'ok',
     model: `${FAST_MODEL_ID} + ${DEEP_MODEL_ID}`,
@@ -698,7 +726,7 @@ export async function handleChatRequest(
   if (!ai) {
     sendJson(res, 503, {
       error:
-        'Gemini API key is not configured in server environment variables. Switch to Offline mode or set GEMINI_API_KEY in your host environment settings.',
+        'Gemini API key is missing on this server. Add GEMINI_API_KEY in Vercel → Settings → Environment Variables and redeploy, or use Offline AI.',
     });
     return;
   }
@@ -776,7 +804,7 @@ export async function handleChatRequest(
   let activeModel: GeminiModelId = route.model;
   let activeModelLabel = route.displayLabel;
 
-  res.on('close', () => {
+  res.on?.('close', () => {
     if (!res.writableFinished && !res.writableEnded) {
       clientDisconnected = true;
       activeAttemptController?.abort(new Error('CLIENT_DISCONNECTED'));

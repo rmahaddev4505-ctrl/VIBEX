@@ -77,7 +77,7 @@ export function formatFirebaseAuthError(error: unknown, hostname?: string): stri
     case 'auth/popup-blocked':
       return 'Browser blocked the Google Sign-In popup. Allow popups for this site and tap Sign in again.';
     case 'auth/unauthorized-domain':
-      return `Add "${host}" to Firebase Console → Authentication → Settings → Authorized domains to sign in on this host.`;
+      return `Google Sign-In requires adding "${host}" to Firebase Console → Authentication → Settings → Authorized domains. Vibex remains open for everyone without signing in.`;
     case 'auth/network-request-failed':
       return 'Network error while reaching Google Sign-In. Check your internet connection and retry.';
     case 'auth/operation-not-allowed':
@@ -87,6 +87,12 @@ export function formatFirebaseAuthError(error: unknown, hostname?: string): stri
     default:
       return 'Google Sign-In could not complete. Allow popups or try again.';
   }
+}
+
+export function extractUnauthorizedAuthHost(notice: string | null | undefined): string | null {
+  if (!notice || !notice.includes('Authorized domains')) return null;
+  const match = notice.match(/"([^"]+)"/);
+  return match?.[1] ?? null;
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { GoogleGenAI } from '@google/genai';
-import { parseFriendlyApiError } from '../lib/chatRouter';
+import { parseFriendlyApiError } from '../lib/chatRouter.js';
 
 export type CompatibleRequest = IncomingMessage & { body?: unknown };
 export type CompatibleResponse = ServerResponse & {
@@ -16,9 +16,20 @@ let cachedAudioKey: string | null = null;
 let cachedStdAi: GoogleGenAI | null = null;
 let cachedStdKey: string | null = null;
 
+function resolveGeminiApiKey(): string | null {
+  const candidates = [process.env.GEMINI_API_KEY, process.env.GOOGLE_API_KEY];
+  for (const candidate of candidates) {
+    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+    if (trimmed && trimmed !== 'MY_GEMINI_API_KEY') {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
 function getAudioClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey) return null;
   if (!cachedAudioAi || cachedAudioKey !== apiKey) {
     // Gemini 3.8 TTS & Gemini 3.5 Transcribe require apiVersion: "v1beta"
     cachedAudioAi = new GoogleGenAI({
@@ -36,8 +47,8 @@ function getAudioClient(): GoogleGenAI | null {
 }
 
 function getStandardClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey) return null;
   if (!cachedStdAi || cachedStdKey !== apiKey) {
     cachedStdAi = new GoogleGenAI({
       apiKey,
@@ -59,12 +70,28 @@ function sendJson(res: CompatibleResponse, statusCode: number, payload: unknown)
 }
 
 async function readJsonBody<T>(req: CompatibleRequest): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
-  if (req.body && typeof req.body === 'object') {
-    return { ok: true, data: req.body as T };
+  let preParsedBody: unknown;
+  try {
+    preParsedBody = req.body;
+  } catch {
+    preParsedBody = undefined;
   }
-  if (typeof req.body === 'string') {
+
+  if (Buffer.isBuffer(preParsedBody)) {
+    const raw = preParsedBody.toString('utf8').trim();
+    if (!raw) return { ok: true, data: {} as T };
     try {
-      return { ok: true, data: (req.body.trim() ? JSON.parse(req.body) : {}) as T };
+      return { ok: true, data: JSON.parse(raw) as T };
+    } catch {
+      return { ok: false, status: 400, error: 'Malformed JSON request body.' };
+    }
+  }
+  if (preParsedBody && typeof preParsedBody === 'object') {
+    return { ok: true, data: preParsedBody as T };
+  }
+  if (typeof preParsedBody === 'string') {
+    try {
+      return { ok: true, data: (preParsedBody.trim() ? JSON.parse(preParsedBody) : {}) as T };
     } catch {
       return { ok: false, status: 400, error: 'Malformed JSON request body.' };
     }

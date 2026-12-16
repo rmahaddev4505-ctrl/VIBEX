@@ -1312,6 +1312,7 @@ export default function App() {
       onSignOut={() => {
         void handleGoogleSignOut();
       }}
+      onDismissAuthNotice={() => setAuthNotice(null)}
       onOpenHub={openPhoneHub}
       onLockVault={handleLockVaultNow}
       onCollapseSidebar={() => {

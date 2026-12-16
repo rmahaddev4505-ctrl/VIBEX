@@ -107,13 +107,22 @@ export async function streamOnlineChat(options: StreamChatOptions): Promise<Stre
 
   if (!response.ok) {
     let errorMessage = `Request failed (${response.status})`;
-    try {
-      const errJson = await response.json();
-      if (errJson?.error) {
-        errorMessage = parseFriendlyApiError(errJson.error).message;
+    const rawText = await response.text().catch(() => '');
+    if (rawText) {
+      try {
+        const errJson = JSON.parse(rawText) as { error?: unknown };
+        if (errJson?.error) {
+          errorMessage = parseFriendlyApiError(errJson.error).message;
+        }
+      } catch {
+        const trimmed = rawText.trim();
+        if (response.status === 500) {
+          errorMessage =
+            'Online AI endpoint returned 500 on this deployment. Ensure GEMINI_API_KEY is set in Vercel → Settings → Environment Variables and redeploy, or tap Use Offline AI.';
+        } else if (trimmed && !trimmed.startsWith('<')) {
+          errorMessage = parseFriendlyApiError(trimmed.slice(0, 220)).message;
+        }
       }
-    } catch {
-      // ignore invalid JSON body
     }
     throw new Error(errorMessage);
   }

@@ -978,8 +978,13 @@ export const PhoneAccessHubModal: React.FC<PhoneAccessHubModalProps> = ({
                 {!firebaseUser ? (
                   <div className="mt-2.5 space-y-2">
                     <p className="text-[11px] text-[var(--vb-muted)]">
-                      Everyone can already open and install Vibex using the link above without signing in. Sign in with Google only if you want an optional tracked link.
+                      Everyone can already open and use Vibex immediately without signing in. Sign in with Google is optional for cloud sync.
                     </p>
+                    {liveOnPublicHost && typeof window !== 'undefined' && (
+                      <p className="text-[10px] text-[var(--vb-muted)]">
+                        Owner note: To enable Google Sign-In on <strong className="font-mono text-[var(--vb-text)]">{window.location.hostname}</strong>, add it in Firebase Console → Authentication → Settings → Authorized domains.
+                      </p>
+                    )}
                     <button
                       type="button"
                       disabled={authBusy || !isOnline}

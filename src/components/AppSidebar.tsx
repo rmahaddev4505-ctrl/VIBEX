@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   Atom,
   BookOpen,
+  Check,
+  Copy,
   Download,
   Lock,
   LogOut,
@@ -17,6 +19,7 @@ import {
 import type { User } from 'firebase/auth';
 import type { ChatSession, WorkspaceView } from '../types';
 import type { PhoneHubTab } from './PhoneAccessHubModal';
+import { extractUnauthorizedAuthHost } from '../firebase';
 import {
   buildChatHistoryPdfBlob,
   buildExportFilename,
@@ -51,6 +54,7 @@ interface AppSidebarProps {
   onSearchChange: (value: string) => void;
   onSignIn: () => void;
   onSignOut: () => void;
+  onDismissAuthNotice?: () => void;
   onOpenHub: (tab: PhoneHubTab) => void;
   onLockVault: () => void;
   onCollapseSidebar?: () => void;
@@ -83,12 +87,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onSearchChange,
   onSignIn,
   onSignOut,
+  onDismissAuthNotice,
   onOpenHub,
   onLockVault,
   onCollapseSidebar,
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [copiedAuthHost, setCopiedAuthHost] = useState(false);
+  const unauthorizedHost = extractUnauthorizedAuthHost(authNotice);
 
   const pinnedSessions = filteredSessions.filter((s) => s.pinned);
   const recentSessions = filteredSessions.filter((s) => !s.pinned);
@@ -368,22 +375,69 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-500 text-[11px] font-bold text-black">
                 V
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium text-[var(--vb-text)]">
-                  {authBusy ? 'Signing in...' : 'Sign in with Google'}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px] font-medium text-[var(--vb-text)]">
+                    {authBusy ? 'Signing in...' : 'Sign in with Google'}
+                  </div>
+                  <div className="truncate text-[11px] text-[var(--vb-muted)]">
+                    Open access · Optional sync
+                  </div>
                 </div>
-                <div className="truncate text-[11px] text-[var(--vb-muted)]">Free</div>
-              </div>
-            </button>
+              </button>
           )}
 
           {authNotice && (
-            <p
+            <div
               data-testid="auth-notice"
-              className="mt-1.5 px-2.5 text-[11px] leading-snug text-[var(--vb-danger-text)]"
+              className="mt-2 rounded-xl border border-[var(--vb-border)] bg-[var(--vb-surface)] px-2.5 py-2 text-[11px] leading-snug text-[var(--vb-muted)]"
             >
-              {authNotice}
-            </p>
+              <div className="flex items-start justify-between gap-1.5">
+                <p className="min-w-0 flex-1 text-[var(--vb-danger-text)]">{authNotice}</p>
+                {onDismissAuthNotice && (
+                  <button
+                    type="button"
+                    onClick={onDismissAuthNotice}
+                    aria-label="Dismiss auth notice"
+                    className="shrink-0 rounded p-0.5 text-[var(--vb-muted)] hover:bg-[var(--vb-elevated)] hover:text-[var(--vb-text)]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              {unauthorizedHost && (
+                <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[var(--vb-border-subtle)] pt-1.5">
+                  <span className="truncate font-mono text-[10px] text-[var(--vb-muted)]">
+                    {unauthorizedHost}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="copy-auth-domain-btn"
+                    onClick={() => {
+                      void navigator.clipboard
+                        ?.writeText(unauthorizedHost)
+                        .then(() => {
+                          setCopiedAuthHost(true);
+                          window.setTimeout(() => setCopiedAuthHost(false), 1800);
+                        })
+                        .catch(() => {});
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--vb-elevated)] px-2 py-0.5 text-[10px] font-medium text-[var(--vb-text)] hover:bg-[var(--vb-border)]"
+                  >
+                    {copiedAuthHost ? (
+                      <>
+                        <Check className="h-2.5 w-2.5" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-2.5 w-2.5" />
+                        <span>Copy host</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

@@ -3,8 +3,8 @@ import http from 'http';
 import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { handleChatRequest, handleHealthRequest } from './src/server/chatHandler';
-import { handleTranscribeRequest, handleTtsRequest } from './src/server/audioHandler';
+import { handleChatRequest, handleHealthRequest } from './src/server/chatHandler.js';
+import { handleTranscribeRequest, handleTtsRequest } from './src/server/audioHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

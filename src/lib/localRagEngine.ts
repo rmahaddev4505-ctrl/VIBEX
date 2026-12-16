@@ -1,4 +1,4 @@
-import type { KnowledgeDocument } from '../types';
+import type { KnowledgeDocument } from '../types.js';
 
 export interface RagRetrievalMatch {
   documentId: string;
@@ -251,7 +251,7 @@ export function searchKnowledgeBase(
 
   for (const doc of documents) {
     const chunks = doc.chunks.length > 0 ? doc.chunks : chunkDocumentText(doc.content);
-    chunks.forEach((text, chunkIndex) => {
+    chunks.forEach((text: string, chunkIndex: number) => {
       const tokens = tokenizeForSearch(text);
       const tf = new Map<string, number>();
       for (const t of tokens) {

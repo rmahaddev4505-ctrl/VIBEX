@@ -4,7 +4,7 @@ import type {
   DomainPersona,
   KnowledgeDocument,
   VerifiedArtifact,
-} from '../types';
+} from '../types.js';
 import {
   analyzeMatrix,
   analyzePropositionalLogic,
@@ -20,9 +20,9 @@ import {
   predictNumberSeries,
   sampleFunctionPlot,
   solveQuadraticEquation,
-} from './mathMatrixEngine';
-import { BUILTIN_KNOWLEDGE_PACKS, searchKnowledgeBase } from './localRagEngine';
-import { solveConstraintPuzzle } from './constraintPuzzleSolver';
+} from './mathMatrixEngine.js';
+import { BUILTIN_KNOWLEDGE_PACKS, searchKnowledgeBase } from './localRagEngine.js';
+import { solveConstraintPuzzle } from './constraintPuzzleSolver.js';
 
 export interface Complex {
   re: number;
